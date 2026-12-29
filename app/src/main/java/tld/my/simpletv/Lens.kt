@@ -1,10 +1,10 @@
 package tld.my.simpletv
 
 // Liquid glass (Settings → Appearance → Glass: Liquid): the frosted wallpaper seen through a slab of glass whose edge is a convex
-// bevel, worked out the way Simple LG launcher 2.2.6 (and the web's liquid glass demos: archisvaze/liquid-glass,
-// gentpan/liquidglass, ybouane/liquidglass) does it. The flat middle shows what is under it as it is; over the bevel, a ray coming
-// straight down through the tilted surface is bent (Snell's law) and goes down through the glass's height there, so the picture
-// is taken from further inside and stretched out towards the edge, each colour a little differently (blue bends more). The bevel
+// bevel, worked out the way Simple LG launcher 2.2.10 (and archisvaze/liquid-glass's SVG demo) does it. The flat middle shows what
+// is under it as it is; over the bevel, a ray coming straight down through the tilted surface is bent (Snell's law) and goes down
+// through the glass's height there, so the picture is taken from further inside and stretched out towards the edge, each colour a
+// little differently (see part()). The bevel
 // is never wider than the corner's radius, so it follows the corner exactly. No light is drawn on the glass: only the lens.
 //
 // The webOS launcher does this in a fragment shader. Android draws shaders of its own (AGSL) only from Android 13, and the boxes
@@ -13,15 +13,11 @@ package tld.my.simpletv
 
 import android.graphics.Bitmap
 import kotlin.math.abs
-import kotlin.math.asin
-import kotlin.math.atan
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.math.tan
 
 object Lens {
     /** The shape: the bevel's width (never more than the corner's radius) and the glass's thickness, in design px; how much the
@@ -38,17 +34,30 @@ object Lens {
     /** The surface over the bevel: a squircle, 0 at the rim, 1 where the flat top starts. */
     private fun height(t: Double): Double { val s = 1 - t; return (1 - s * s * s * s).pow(0.25) }
 
-    /** How far inwards (design px) the picture is taken from at depth t (0-1) into a bevel `bevel` px wide: the ray through the
-     *  surface, tilted by its slope, is bent by the glass and goes down through the glass's height there; 0 at the very rim (no
-     *  height) and on the flat top. */
+    /** How far inwards (design px) the picture is taken from at depth t (0-1) into a bevel `bevel` px wide, as
+     *  archisvaze/liquid-glass's SVG demo works it out (Simple LG launcher 2.2.9): a ray coming straight down is bent (Snell) by
+     *  the surface, a bevel as high as it is wide, and goes on through the glass's height there (the bevel's plus the slab's
+     *  thickness); the shift is where it comes out, halved as that demo's SVG filter halves it. 0 on the flat top. Its WebGL demo
+     *  (tan of the tilt less tan of the bent ray, times the height) grows without end where the bevel stands upright, so the
+     *  picture at the rim came from 300-500 px away, past a card's far side (seen on the TV); this stays under about 120 px. */
     fun shift(t: Double, bevel: Double, thickness: Double = THICKNESS.toDouble(), ior: Double = IOR.toDouble()): Double {
         if (t >= 1) return 0.0
         val h = height(t)
         val dh = (height(min(t + 0.001, 1.0)) - h) / 0.001
-        val tilt = atan(dh * thickness / bevel)
-        val bent = asin((sin(tilt) / ior).coerceIn(-1.0, 1.0))
-        return h * thickness * (tan(tilt) - tan(bent))
+        val m = sqrt(dh * dh + 1)
+        val nx = -dh / m; val ny = -1 / m; val eta = 1 / ior
+        val k = 1 - eta * eta * (1 - ny * ny)
+        if (k < 0) return 0.0
+        val a = eta * ny + sqrt(k)
+        return 0.5 * -a * nx * (h * bevel + thickness) / (eta - a * ny)
     }
+
+    /** How far red and blue are taken from green's shift `s` (one less, the other more) at depth t into a bevel `bevel` px wide:
+     *  a share of the shift, plus a part that fades out over the bevel's outer half (Simple LG launcher's shader). Parting the
+     *  colours through the index (blue's a little higher) moved them a pixel or two only, as at an index of 3 the bent ray hardly
+     *  changes the shift; a share of the shift alone parts them on a thin line at the rim only, where the shift is large; a part
+     *  across the whole bevel went too deep into the glass (seen on the TV). */
+    fun part(t: Float, s: Float, bevel: Float): Float = DISPERSION * (0.06f * s + 0.15f * bevel * max(0f, 1f - 2f * t))
 
     /** The signed distance to a rounded box of half size (bx, by), corner radius r, centred on 0 (negative inside). */
     fun box(px: Float, py: Float, bx: Float, by: Float, r: Float): Float {
@@ -69,10 +78,10 @@ object Lens {
         val hx = rect.w / 2f; val hy = rect.h / 2f
         val radius = min(RADIUS, min(hx, hy))
         val bevel = max(1f, min(BEVEL, min(radius, min(hx, hy)) - 1f))
-        // the shift by depth, for the three colours (red bends least, blue most)
-        val k = DISPERSION * 0.06
-        val tables = listOf(IOR * (1 - k), IOR.toDouble(), IOR * (1 + k)).map { ior ->
-            FloatArray(SAMPLES + 1) { i -> shift(i.toDouble() / SAMPLES, bevel.toDouble(), ior = ior).toFloat() }
+        // the shift by depth, for the three colours (red least, blue most)
+        val green = FloatArray(SAMPLES + 1) { i -> shift(i.toDouble() / SAMPLES, bevel.toDouble()).toFloat() }
+        val tables = listOf(-1f, 0f, 1f).map { sign ->
+            FloatArray(SAMPLES + 1) { i -> green[i] + sign * part(i.toFloat() / SAMPLES, green[i], bevel) }
         }
         val sx = fw / Plates.SCREEN_W.toFloat(); val sy = fh / Plates.SCREEN_H.toFloat()
         val e = 0.5f

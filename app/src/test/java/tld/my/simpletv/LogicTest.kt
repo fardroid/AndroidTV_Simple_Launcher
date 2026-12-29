@@ -125,12 +125,17 @@ class LogicTest {
     }
 
     @Test fun liquidGlassBendsOnlyTheBevel() {
-        // no shift at the very rim (the glass has no height there) nor on the flat top; inwards, and more for blue, in between
-        assertEquals(0.0, Lens.shift(0.0, 35.0), 1e-9)
-        assertEquals(0.0, Lens.shift(1.0, 35.0), 1e-9)
-        val mid = Lens.shift(0.3, 35.0)
-        assertTrue(mid > 1.0)
-        assertTrue(Lens.shift(0.3, 35.0, ior = 3.18) > mid)
+        // inwards, most at the rim but no more than about 120 px there (the SVG demo's bend; the WebGL demo's went to 500), less
+        // and less across the bevel, none on the flat top
+        val rim = Lens.shift(0.0, 59.0)
+        assertTrue(rim > 100.0 && rim < 125.0)
+        assertTrue(Lens.shift(0.1, 59.0) > Lens.shift(0.3, 59.0))
+        assertTrue(Lens.shift(0.3, 59.0) > 1.0)
+        assertEquals(0.0, Lens.shift(1.0, 59.0), 1e-9)
+        // the colours part over the bevel's outer half, most at the rim, and not at all past it where nothing is shifted
+        assertTrue(Lens.part(0f, 0f, 60f) > Lens.part(0.25f, 0f, 60f))
+        assertTrue(Lens.part(0.25f, 0f, 60f) > 0f)
+        assertEquals(0f, Lens.part(0.6f, 0f, 60f), 1e-6f)
         // the rounded box: 0 on its outline, negative inside
         assertEquals(0f, Lens.box(100f, 0f, 100f, 50f, 36f), 1e-4f)
         assertTrue(Lens.box(0f, 0f, 100f, 50f, 36f) < 0f)
@@ -144,6 +149,23 @@ class LogicTest {
         assertEquals(0.4f, Sun.dim(c, 1781989200000L), 1e-6f)
         assertEquals(0.4f, Sun.dim(c.copy(dim = DimMode.ALWAYS), 1781949600000L), 1e-6f)
         assertEquals(0f, Sun.dim(c.copy(wallpaperOn = false, dim = DimMode.ALWAYS), 0L), 1e-6f)
+    }
+
+    @Test fun frostStepsAllShow() {
+        // 0.9 px on the screen at 10 % (0.45 on the half-size glass) up to 10 at 100 %, growing every step
+        assertEquals(0f, Blur.sigma(0), 1e-6f)
+        assertEquals(0.45f, Blur.sigma(10), 1e-3f)
+        assertEquals(5f, Blur.sigma(100), 1e-4f)
+        for (s in 10..90 step 10) assertTrue(Blur.sigma(s + 10) > Blur.sigma(s))
+        // the box gives the blur wanted, small ones too (rounding to whole pixels left 10 % unblurred)
+        for (sigma in listOf(0.45f, 0.9f, 2.5f, 5f)) assertEquals(sigma * sigma, Blur.spread(Blur.boxFor(sigma)), 1e-3f * sigma * sigma)
+        // a bright dot spreads, and keeps its light
+        val px = IntArray(9 * 9) { 0xFF000000.toInt() }
+        px[4 * 9 + 4] = 0xFFFFFFFF.toInt()
+        Blur.apply(px, 9, 9, 0.45f)
+        assertTrue((px[4 * 9 + 4] and 255) in 1..254)
+        assertTrue((px[4 * 9 + 5] and 255) > 0)
+        assertEquals(0xFF, px[0] ushr 24)
     }
 
     @Test fun newSettingsSurviveTheirText() {
