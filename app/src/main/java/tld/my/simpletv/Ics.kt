@@ -69,10 +69,44 @@ object Ics {
         return Prop(head[0].uppercase(), params, line.substring(colon + 1))
     }
 
+    /** Outlook and Exchange name the zones as Windows does (Unicode CLDR, windowsZones.xml). */
+    private val WINDOWS_ZONES = mapOf(
+        "AUS Central Standard Time" to "Australia/Darwin", "AUS Eastern Standard Time" to "Australia/Sydney",
+        "Alaskan Standard Time" to "America/Anchorage", "Arab Standard Time" to "Asia/Riyadh", "Arabian Standard Time" to "Asia/Dubai",
+        "Arabic Standard Time" to "Asia/Baghdad", "Argentina Standard Time" to "America/Buenos_Aires", "Atlantic Standard Time" to "America/Halifax",
+        "Azerbaijan Standard Time" to "Asia/Baku", "Azores Standard Time" to "Atlantic/Azores", "Bangladesh Standard Time" to "Asia/Dhaka",
+        "Belarus Standard Time" to "Europe/Minsk", "Canada Central Standard Time" to "America/Regina", "Caucasus Standard Time" to "Asia/Yerevan",
+        "Cen. Australia Standard Time" to "Australia/Adelaide", "Central America Standard Time" to "America/Guatemala",
+        "Central Asia Standard Time" to "Asia/Bishkek", "Central Europe Standard Time" to "Europe/Budapest",
+        "Central European Standard Time" to "Europe/Warsaw", "Central Standard Time" to "America/Chicago",
+        "Central Standard Time (Mexico)" to "America/Mexico_City", "China Standard Time" to "Asia/Shanghai",
+        "E. Africa Standard Time" to "Africa/Nairobi", "E. Australia Standard Time" to "Australia/Brisbane",
+        "E. Europe Standard Time" to "Europe/Chisinau", "E. South America Standard Time" to "America/Sao_Paulo",
+        "Eastern Standard Time" to "America/New_York", "Egypt Standard Time" to "Africa/Cairo", "Ekaterinburg Standard Time" to "Asia/Yekaterinburg",
+        "FLE Standard Time" to "Europe/Kiev", "GMT Standard Time" to "Europe/London", "GTB Standard Time" to "Europe/Bucharest",
+        "Georgian Standard Time" to "Asia/Tbilisi", "Greenwich Standard Time" to "Atlantic/Reykjavik",
+        "Hawaiian Standard Time" to "Pacific/Honolulu", "India Standard Time" to "Asia/Calcutta", "Iran Standard Time" to "Asia/Tehran",
+        "Israel Standard Time" to "Asia/Jerusalem", "Jordan Standard Time" to "Asia/Amman", "Kaliningrad Standard Time" to "Europe/Kaliningrad",
+        "Korea Standard Time" to "Asia/Seoul", "Middle East Standard Time" to "Asia/Beirut", "Morocco Standard Time" to "Africa/Casablanca",
+        "Mountain Standard Time" to "America/Denver", "N. Central Asia Standard Time" to "Asia/Novosibirsk",
+        "Nepal Standard Time" to "Asia/Katmandu", "New Zealand Standard Time" to "Pacific/Auckland",
+        "Newfoundland Standard Time" to "America/St_Johns", "North Asia East Standard Time" to "Asia/Irkutsk",
+        "North Asia Standard Time" to "Asia/Krasnoyarsk", "Pacific SA Standard Time" to "America/Santiago",
+        "Pacific Standard Time" to "America/Los_Angeles", "Pakistan Standard Time" to "Asia/Karachi", "Romance Standard Time" to "Europe/Paris",
+        "Russia Time Zone 3" to "Europe/Samara", "Russian Standard Time" to "Europe/Moscow", "SA Eastern Standard Time" to "America/Cayenne",
+        "SA Pacific Standard Time" to "America/Bogota", "SA Western Standard Time" to "America/La_Paz", "SE Asia Standard Time" to "Asia/Bangkok",
+        "Singapore Standard Time" to "Asia/Singapore", "South Africa Standard Time" to "Africa/Johannesburg",
+        "Sri Lanka Standard Time" to "Asia/Colombo", "Taipei Standard Time" to "Asia/Taipei", "Tokyo Standard Time" to "Asia/Tokyo",
+        "Turkey Standard Time" to "Europe/Istanbul", "US Eastern Standard Time" to "America/Indianapolis",
+        "US Mountain Standard Time" to "America/Phoenix", "UTC" to "UTC", "Vladivostok Standard Time" to "Asia/Vladivostok",
+        "W. Australia Standard Time" to "Australia/Perth", "W. Central Africa Standard Time" to "Africa/Lagos",
+        "W. Europe Standard Time" to "Europe/Berlin", "West Asia Standard Time" to "Asia/Tashkent", "Yakutsk Standard Time" to "Asia/Yakutsk",
+    )
+
     private fun zoneOf(tz: String?): ZoneId = when (tz) {
         null -> ZoneId.systemDefault()
         "UTC" -> ZoneOffset.UTC
-        else -> try { ZoneId.of(tz) } catch (_: Exception) { ZoneId.systemDefault() }
+        else -> try { ZoneId.of(WINDOWS_ZONES[tz] ?: tz) } catch (_: Exception) { ZoneId.systemDefault() }
     }
 
     /** The moment a zone's wall-clock time happens. */

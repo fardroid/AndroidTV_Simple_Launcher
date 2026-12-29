@@ -109,7 +109,7 @@ class LogicTest {
 
     @Test fun platesFollowBrightness() {
         val c = Config(iconScale = 80, bottomMargin = 50, showLabels = true)
-        assertEquals(74, Plates.boardTop(c))                      // the same as the webOS app (scripts/test-boardlayout.mjs)
+        assertEquals(77, Plates.boardTop(c.copy(rowPlate = false)))      // the same as the webOS app (tests/tests.cpp)
         val dark = FloatArray(16 * 9) { 0.1f }
         val light = FloatArray(16 * 9) { 0.9f }
         val board = Plates.boardLayout(Plates.Cards(true, true, false, false, Plates.ClockShape(160, true, 100, false)), 74)
@@ -218,8 +218,111 @@ class LogicTest {
         val names = XmlTexts.names("values")
         assertTrue(names.size > 200)
         for (l in Language.entries.filter { it != Language.EN }) {
-            val missing = names - XmlTexts.names("values-${l.code}")
+            val missing = names - XmlTexts.names(XmlTexts.dir(l))
             assertTrue("${l.name} lacks: $missing", missing.isEmpty())
         }
+    }
+
+    /** The places to fill are the same in every language, and nothing in a text trips the formatting. */
+    @Test fun everyTextCanBeFilled() {
+        val place = Regex("%\\d\\\$s")
+        val english = XmlTexts.strings("values")
+        for (l in Language.entries) for ((name, text) in XmlTexts.strings(XmlTexts.dir(l))) {
+            val places = place.findAll(text).map { it.value }.toSortedSet()
+            assertEquals("${l.name} $name", place.findAll(english.getValue(name)).map { it.value }.toSortedSet(), places)
+            if (places.isNotEmpty()) String.format(l.locale, text, "a", "b", "c")
+        }
+    }
+
+    @Test fun moreLanguages() {
+        Lang.apply(LangSetting.LT, source = XmlTexts)
+        assertEquals(listOf("1 diena", "3 dienos", "10 dienų", "21 diena"), listOf(1, 3, 10, 21).map { plural(R.plurals.days, it) })
+        Lang.apply(LangSetting.SL, source = XmlTexts)
+        assertEquals(listOf("1 dan", "2 dneva", "3 dni", "5 dni"), listOf(1, 2, 3, 5).map { plural(R.plurals.days, it) })
+        Lang.apply(LangSetting.TR, source = XmlTexts)
+        assertEquals("İSTANBUL", upper("istanbul"))
+        // the box's language and those of its country first
+        assertEquals(listOf(LangSetting.AUTO, LangSetting.LV, LangSetting.RU, LangSetting.AZ), Cities.languages("lv-LV").take(4))
+        assertEquals(LangSetting.NO, Cities.languages("nb-NO")[1])
+        assertEquals(LangSetting.entries.size, Cities.languages("en-US").toSet().size)
+        assertEquals(Language.ID, Language.of("in"))
+        assertEquals("Vilnius", Lang.apply(LangSetting.EN, source = XmlTexts).let { Cities.presets("LT")[0].name })
+    }
+
+    @Test fun outlooksTimeZones() {
+        assertEquals(ms(2026, 7, 1, 10), Ics.wallToMs(Ics.Wall(2026, 7, 1, 10, 0, 0), "W. Europe Standard Time"))
+        assertEquals(ms(2026, 7, 1, 11), Ics.wallToMs(Ics.Wall(2026, 7, 1, 10, 0, 0), "GMT Standard Time"))
+    }
+
+    @Test fun theNewSettings() {
+        val c = Config(iconStyle = IconStyle.GLASS, rowPlate = false, plates = PlateMode.NONE, weatherDetail = 1, navSound = true, plainIcons = setOf("a.b"), names = mapOf("a.b" to "Мой"),
+            icons = mapOf("a.b" to "0123456789abcdef.png"), links = listOf(WebLink("link:abcdef12", "https://example.com/", "Example")),
+            layout = LayoutConfig(true, 50, 680, mapOf(Plates.CardId.CLOCK to Rect(80, 50, 640, 200))))
+        assertEquals(c, Config.fromJson(c.toJson()))
+        // a new launcher has the new look; settings saved before keep the old one for what they lack
+        assertEquals(listOf(GlassKind.LIQUID, PlateMode.NEUTRAL, 20), Config.fresh().let { listOf(it.glassKind, it.plates, it.frost) })
+        assertEquals(listOf(GlassKind.FROST, PlateMode.AUTO, 100), Config.fromJson("{}").let { listOf(it.glassKind, it.plates, it.frost) })
+        // nothing odd gets in
+        val odd = Config.fromJson("""{"icons":{"a":"../x.png"},"links":[{"id":"x","url":"https://a.b","title":"t"},{"id":"link:abcdef","url":"javascript:1","title":"t"}],"layout":{"custom":true,"cards":{"clock":[-5,0,900,100]}}}""")
+        assertTrue(odd.icons.isEmpty() && odd.links.isEmpty() && !odd.layout.custom)
+        assertEquals("a b", Config.tidyName("  a\u0007 b "))
+    }
+
+    @Test fun theRowsOrder() {
+        fun app(p: String) = AppEntry(p, p, null, null, false, null, url = "https://x")
+        val tv = AppEntry(Apps.TV_SETTINGS, "", null, null, false, null)
+        val apps = listOf(tv, app("b"), app("a"))
+        assertEquals(listOf("a", "b", Apps.TV_SETTINGS), Apps.ordered(apps, Config()).map { it.pkg })
+        assertEquals(listOf("b", Apps.TV_SETTINGS), Apps.ordered(apps, Config(hidden = setOf("a"))).map { it.pkg })
+        // the box's settings at the end, as at first: not saved, so that a new app comes before them; moved, they keep their place
+        assertEquals(listOf("b", "a", "gone"), Apps.savedOrder(listOf("b", "a", Apps.TV_SETTINGS), listOf("a", "gone")))
+        assertEquals(listOf(Apps.TV_SETTINGS, "a"), Apps.savedOrder(listOf(Apps.TV_SETTINGS, "a"), emptyList()))
+    }
+
+    @Test fun theShuffledDeck() {
+        val files = (1..6).map { "p$it" }; val deck = Deck(kotlin.random.Random(3))
+        var last: String? = null
+        val seen = (1..60).map { deck.next(files, last, true)!!.also { n -> assertTrue(n != last); last = n } }
+        for (round in seen.chunked(6)) assertTrue(round.toSet().size >= 5)
+        assertEquals("p1", deck.next(files, "p6", false)); assertEquals("p1", deck.next(files, null, false)); assertNull(deck.next(emptyList(), null, true))
+    }
+
+    @Test fun theSaversWayBack() {
+        val s = tld.my.simpletv.ui.SaverState()
+        s.start(1000)
+        assertEquals(1f, s.progress(2000), 1e-3f); assertEquals(1f, s.cards(2000), 1e-3f)
+        s.wake(5000)
+        // the wallpaper first, then what lies over it
+        assertTrue(s.progress(5250) < 0.2f && s.cards(5250) == 1f && s.row(5250) == 1f)
+        assertTrue(s.showing(5550)); assertTrue(!s.showing(5700))
+    }
+
+    @Test fun theTick() {
+        val t = Tick.make()
+        assertTrue(t.size in 2500..3500 && t.maxOf { Math.abs(it.toInt()) } in 300..12000)
+        assertEquals(0, t.last().toInt() / 50)
+        assertEquals(1f, Tick.loudness(1000), 1e-6f); assertEquals(0.45f, Tick.loudness(50), 1e-6f)
+    }
+
+    /** The logo alone out of an icon (Icon style), the cases of the webOS launcher's tests. */
+    @Test fun logos() {
+        fun icon(c: Long) = IntArray(100 * 100) { c.toInt() }
+        fun box(p: IntArray, x: Int, y: Int, w: Int, h: Int, c: Long) { for (j in y until y + h) for (i in x until x + w) p[j * 100 + i] = c.toInt() }
+        fun size(s: Shape?) = s?.let { "${it.w}x${it.h}" }
+        val red = icon(0xFFFFFFFF); box(red, 10, 30, 40, 40, 0xFFFF0000); box(red, 25, 45, 10, 10, 0xFFFFFFFF); box(red, 60, 30, 30, 40, 0xFF1E1E1E)
+        val a = Mono.logo(red, 100, 100)!!
+        fun alpha(x: Int, y: Int) = a.alpha[y * a.w + x].toInt() and 255
+        assertEquals("82x42", size(a))
+        assertTrue(alpha(6, 6) > 250 && alpha(60, 20) > 250 && alpha(20, 20) < 5 && alpha(45, 20) < 5)
+        val clear = icon(0); box(clear, 30, 30, 40, 40, 0xFF000000)
+        assertEquals("42x42", size(Mono.logo(clear, 100, 100)))
+        val glow = icon(0)
+        for (y in 0 until 100) for (x in 0 until 100) { val v = maxOf(0, 90 - 3 * maxOf(Math.abs(x - 50), Math.abs(y - 50))).toLong(); glow[y * 100 + x] = (0xFF000000 or (v shl 16) or ((20 + v) shl 8) or (20 + v)).toInt() }
+        box(glow, 25, 42, 50, 16, 0xFFFFFFFF)
+        assertEquals("52x18", size(Mono.logo(glow, 100, 100)))
+        val photo = icon(0xFF285078); box(photo, 4, 4, 92, 92, 0xFFC8B43C)
+        assertNull(Mono.logo(photo, 100, 100)); assertNull(Mono.logo(icon(0xFF090909), 100, 100))
+        val (w, h) = Mono.size(100, 100, 200f, 200f); val (w2, h2) = Mono.size(400, 100, 200f, 200f)
+        assertTrue(w2 > w && h2 < h && w2 <= 152 && h <= 120)
     }
 }

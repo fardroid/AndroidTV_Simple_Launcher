@@ -48,4 +48,6 @@ class KeyTarget {
     var handler: (Nav, Boolean) -> Unit = { _, _ -> }
     /** gives the keys back to the screen (after typing in a text field) */
     var refocus: () -> Unit = {}
+    /** where the selection is, on the screen that has the keys: compared before and after an arrow (the navigation sound) */
+    var mark: () -> Any? = { null }
 }

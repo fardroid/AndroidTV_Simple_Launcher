@@ -55,7 +55,7 @@ class NewsQuoteTest {
         assertEquals("DE", Feeds.countryOf("", "en-US", Language.DE))      // German launcher on a US box: German news
         assertEquals("US", Feeds.countryOf("", "en-US", Language.EN))
         assertEquals("FR", Feeds.countryOf("FR", "en-US", Language.EN))
-        assertEquals(52, Feeds.COUNTRIES.size)
+        assertEquals(54, Feeds.COUNTRIES.size)
         assertEquals("https://news.google.com/rss?hl=fr-CA&gl=CA&ceid=CA%3Afr", Feeds.googleNewsUrl("CA", Language.FR))
         assertEquals("https://news.google.com/rss?hl=en-CA&gl=CA&ceid=CA%3Aen", Feeds.googleNewsUrl("CA", Language.EN))
         assertEquals("https://example.com/x", Feeds.normalizeUrl(" feed://example.com/x "))
@@ -156,5 +156,20 @@ class NewsQuoteTest {
         assertTrue(Net.decode(cp1251, "text/xml").contains("Привет"))
         assertTrue(Net.decode("Привет".toByteArray(charset("windows-1251")), "text/xml; charset=windows-1251").contains("Привет"))
         assertTrue(Net.decode("Привет".toByteArray(), null).contains("Привет"))
+    }
+
+    @Test fun aPageNamesItsFeed() {
+        val page = """<html><head><link rel="stylesheet" href="/a.css"><link rel="alternate" type="application/rss+xml" title="x" href="/feed?a=1&amp;b=2"></head>"""
+        assertEquals("https://example.com/feed?a=1&b=2", Feeds.feedOfPage(page, "https://example.com"))
+        assertEquals("https://example.com/news/rss.xml", Feeds.feedOfPage("<link type='application/atom+xml' href='rss.xml'>", "https://example.com/news/index.html"))
+        assertEquals("https://cdn.example.com/f", Feeds.feedOfPage("<link type=application/rss+xml href=//cdn.example.com/f>", "https://example.com/"))
+        assertEquals(null, Feeds.feedOfPage("<link rel=icon href=/x>", "https://example.com/"))
+    }
+
+    @Test fun quotesOfTheNewLanguages() {
+        assertEquals("Viața e frumoasă." to "Cineva", Quotes.dailyFromLines(listOf("Citatul zilei", "„Viața e frumoasă.” (Cineva)"), Quotes.DAILY.getValue("ro"), "ro"))
+        val lt = listOf("Savaitės citata", "Keisti", "Kas dirba, tas nieko nebijo ir niekada nepavargsta.", "Vardenis Pavardenis", "daugiau Vardenio sentencijų")
+        assertEquals("Kas dirba, tas nieko nebijo ir niekada nepavargsta." to "Vardenis Pavardenis", Quotes.dailyFromLines(lt, Quotes.DAILY.getValue("lt"), "lt"))
+        assertEquals(null, Quotes.dailyFromLines(lt.dropLast(1), Quotes.DAILY.getValue("lt"), "lt"))
     }
 }

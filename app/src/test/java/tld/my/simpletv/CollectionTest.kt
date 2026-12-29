@@ -15,4 +15,6 @@ class CollectionTest {
         assertEquals(emptyList<CollectionPhoto>(), Collection.parse("not json"))
         assertEquals("m1", Collection.idOf("collection:m1"))
     }
+
+    @org.junit.Test fun triesAgainLaterAndLater() = org.junit.Assert.assertEquals(listOf(1L, 2L, 4L, 8L, 10L, 10L), (1..6).map { Collection.retryMs(it) / 60_000 })
 }

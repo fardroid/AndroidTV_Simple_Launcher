@@ -20,7 +20,7 @@ private val cache = HashMap<String, Path>()
 private fun path(d: String): Path = cache.getOrPut(d) { PathParser().parsePathString(d).toPath() }
 
 /** Paths and circles (cx, cy, r) of a 24 x 24 icon. */
-private class Icon(val paths: List<String>, val circles: List<Triple<Float, Float, Float>> = emptyList())
+private class Icon(val paths: List<String>, val circles: List<Triple<Float, Float, Float>> = emptyList(), val filled: List<String> = emptyList())
 
 private const val CLOUD_LOW = "M7 14.5h9.5a3.4 3.4 0 0 0 .3-6.8 4.9 4.9 0 0 0-9.4 1.2A2.8 2.8 0 0 0 7 14.5z"
 
@@ -49,6 +49,7 @@ private fun DrawScope.drawIcon(icon: Icon, color: Color, strokeWidth: Float) {
     scale(k, k, pivot = Offset.Zero) {
         val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
         icon.paths.forEach { drawPath(path(it), color, style = stroke) }
+        icon.filled.forEach { drawPath(path(it), color) }
         icon.circles.forEach { (x, y, r) -> drawCircle(color, r, Offset(x, y), style = stroke) }
     }
 }
@@ -60,7 +61,7 @@ fun WeatherGlyph(icon: WeatherIcon, modifier: Modifier, color: Color = Hue.textP
     Canvas(modifier) { drawIcon(shape, c, 1.5f) }
 }
 
-enum class Glyph { GEAR, TV, DOWNLOAD, CHEVRON_LEFT, CHEVRON_RIGHT, INFO, ALERT, CHECK }
+enum class Glyph { GEAR, TV, DOWNLOAD, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRON_UP, CHEVRON_DOWN, INFO, ALERT, CHECK, ARROWS, BACK }
 
 private fun glyphIcon(g: Glyph): Icon = when (g) {
     Glyph.GEAR -> Icon(listOf("M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"), listOf(Triple(12f, 12f, 3.2f)))
@@ -68,6 +69,11 @@ private fun glyphIcon(g: Glyph): Icon = when (g) {
     Glyph.DOWNLOAD -> Icon(listOf("M12 4v10.5M7.5 10.5L12 15l4.5-4.5M5 19.5h14"))
     Glyph.CHEVRON_LEFT -> Icon(listOf("M15 5l-7 7 7 7"))
     Glyph.CHEVRON_RIGHT -> Icon(listOf("M9 5l7 7-7 7"))
+    Glyph.CHEVRON_UP -> Icon(listOf("M5 15l7-7 7 7"))
+    Glyph.CHEVRON_DOWN -> Icon(listOf("M5 9l7 7 7-7"))
+    // the keys, in the hint of the widgets' edit mode
+    Glyph.ARROWS -> Icon(emptyList(), filled = listOf("M12 2.5l-4 4h8z", "M12 21.5l-4-4h8z", "M2.5 12l4-4v8z", "M21.5 12l-4-4v8z"))
+    Glyph.BACK -> Icon(listOf("M9 14l-4-4 4-4", "M5 10h11a4 4 0 1 1 0 8h-1"))
     // the banners' round icons (ui/Notices.kt): an "i", an "!" and a tick
     Glyph.INFO -> Icon(listOf("M12 11v7M12 6.5v.3"))
     Glyph.ALERT -> Icon(listOf("M12 5.5v8.5M12 18v.3"))

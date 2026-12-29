@@ -3,7 +3,8 @@ package tld.my.simpletv.ui
 // The screen saver (Settings → Wallpaper → Screen saver), as Simple LG launcher 2.2.6 has it: after a while without a key, on the
 // home screen the app row sinks 60 px and fades, the cards fade a beat later (Settings fades whole), and the wallpaper stays alone,
 // slowly zooming and drifting (Ken Burns), so that no point of it stands still; a slideshow changes its picture every 30 s
-// meanwhile. Any key brings back what was there, the same way, faster, and does nothing else. It is the launcher's own: the
+// meanwhile, in random order. Any key brings back what was there and does nothing else: the wallpaper goes back to its place, and as
+// it gets there the widgets and the row fade in (their glass is of the wallpaper as it stands: over one still moving it did not match). It is the launcher's own: the
 // box's own screen saver (Ambient mode) is left alone, and when it comes over the launcher this one ends at once, under it.
 
 import androidx.compose.runtime.getValue
@@ -23,9 +24,18 @@ class SaverState {
         private set
 
     private class View(val s: Float, val x: Float, val y: Float)
-    private class Seg(val from: Float, val to: Float, val t0: Long, val dur: Long, val coming: Boolean)
+    /** One part's way there or back, from where it was. `lag`: the first part of it (0-1) in which nothing happens yet. */
+    private class Seg(val from: Float = 0f, val to: Float = 0f, val t0: Long = 0, val dur: Long = 1, val coming: Boolean = true, val lag: Float = 0f) {
+        fun at(now: Long): Float {
+            val t = ((now - t0).toDouble() / dur).coerceIn(0.0, 1.0)
+            val e = if (coming) (if (t < 0.5) 4 * t * t * t else 1 - (-2 * t + 2).pow(3) / 2) else 1 - (1 - t).pow(3)
+            return (from + (to - from) * maxOf(0.0, (e - lag) / (1 - lag))).toFloat().coerceIn(0f, 1f)
+        }
+    }
 
-    private var seg: Seg? = null
+    private var wallpaper = Seg()
+    private var rows = Seg()
+    private var widgets = Seg()
     private var from = View(1f, 960f, 540f)
     private var to = View(1f, 960f, 540f)
     private var driftAt = 0L
@@ -36,7 +46,9 @@ class SaverState {
         if (on) return
         val v = progress(now)
         if (v <= 0f) { from = View(1f, 960f, 540f); to = pick(); driftAt = now }
-        seg = Seg(v, 1f, now, maxOf(1L, (ENTER_MS * (1 - v)).toLong()), true)
+        val ms = maxOf(1L, (ENTER_MS * (1 - v)).toLong())
+        rows = Seg(row(now), 1f, now, ms); widgets = Seg(cards(now), 1f, now, ms, lag = CARDS_DELAY)
+        wallpaper = Seg(v, 1f, now, ms)
         on = true
         frameMs = now
     }
@@ -45,30 +57,26 @@ class SaverState {
     fun wake(now: Long) {
         if (!on) return
         val v = progress(now)
-        seg = Seg(v, 0f, now, maxOf(1L, (EXIT_MS * v).toLong()), false)
+        // woken while still coming on, it has less of a way back, and what is over the wallpaper less to wait
+        val after = now + (BACK_AFTER_MS * v).toLong()
+        rows = Seg(row(now), 0f, after, BACK_MS, false); widgets = Seg(cards(now), 0f, after, BACK_MS, false)
+        wallpaper = Seg(v, 0f, now, maxOf(1L, (EXIT_MS * v).toLong()), false)
         on = false
         frameMs = now
     }
 
     /** Gone at once (the launcher went to the back). */
-    fun stop() { on = false; seg = null; frameMs = 0L }
+    fun stop() { on = false; wallpaper = Seg(); rows = Seg(); widgets = Seg(); frameMs = 0L }
 
     /** Any of it on the screen (on, coming on or going away). */
-    fun showing(now: Long) = on || progress(now) > 0f
+    fun showing(now: Long) = on || progress(now) > 0f || row(now) > 0f || cards(now) > 0f
 
-    fun moving(now: Long) = seg?.let { now - it.t0 < it.dur } ?: false
-
-    /** 0: what was on the screen, 1: the saver alone. */
-    fun progress(now: Long): Float {
-        val s = seg ?: return 0f
-        val t = ((now - s.t0).toDouble() / s.dur).coerceIn(0.0, 1.0)
-        val e = if (s.coming) (if (t < 0.5) 4 * t * t * t else 1 - (-2 * t + 2).pow(3) / 2) else 1 - (1 - t).pow(3)
-        return (s.from + (s.to - s.from) * e).toFloat().coerceIn(0f, 1f)
-    }
+    /** The wallpaper's way: 0 as on the home screen, 1 the saver's. */
+    fun progress(now: Long): Float = wallpaper.at(now)
 
     /** How far the row has gone (down ROW_SINK px and faded), and the cards (a beat later). */
-    fun row(now: Long) = progress(now)
-    fun cards(now: Long) = ((progress(now) - CARDS_DELAY) / (1 - CARDS_DELAY)).coerceIn(0f, 1f)
+    fun row(now: Long) = rows.at(now)
+    fun cards(now: Long) = widgets.at(now)
 
     // a view to drift to: zoomed in and out by turns (4-6 % and 9-12 %), round a point in the middle half of the screen; growing by
     // s round a point inside the screen keeps the screen covered, and moving that point pans the picture by (s - 1) times its way
@@ -90,6 +98,9 @@ class SaverState {
     companion object {
         const val ENTER_MS = 1000L
         const val EXIT_MS = 500L
+        /** what is over the wallpaper, on a key: when and how long */
+        const val BACK_AFTER_MS = 300L
+        const val BACK_MS = 320L
         const val STEP_MS = 30_000L
         const val ROW_SINK = 60f
         private const val CARDS_DELAY = 0.2f

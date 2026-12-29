@@ -43,7 +43,19 @@ object Quotes {
         "pt" to QuoteRules.Daily(page = "Página principal", marker = "Citação do Dia"),
         "uk" to QuoteRules.Daily(page = "Головна сторінка", marker = "Цитата дня", empty = Regex("ще не обрано")),
         "it" to QuoteRules.Daily(feed = true),
+        // a quote of the week, but for Bulgarian and Romanian
+        "lt" to QuoteRules.Daily(page = "Pagrindinis puslapis", marker = "Savaitės citata"),
+        "cs" to QuoteRules.Daily(page = "Wikicitáty:Hlavní strana", marker = "Citát týdne"),
+        "sk" to QuoteRules.Daily(page = "Wikicitáty:Hlavná stránka", marker = "Citát týždňa"),
+        "hu" to QuoteRules.Daily(page = "Kezdőlap", marker = "A hét idézete"),
+        "ro" to QuoteRules.Daily(page = "Pagina principală", marker = "Citatul zilei"),
+        "bg" to QuoteRules.Daily(page = "Начална страница", marker = "Цитат на деня"),
+        "sr" to QuoteRules.Daily(page = "Главна страна", marker = "Цитат недеље"),
+        "sv" to QuoteRules.Daily(page = "Huvudsida", marker = "Veckans citat"),
     )
+
+    /** The languages whose authors' pages the launcher can read; the others show the English quote when they have none of their own. */
+    val BY_AUTHOR = setOf("en", "ru", "es", "fr", "de", "it", "pt", "tr", "uk", "zh", "ja", "ko", "pl")
 
     /** Languages written without spaces, where a quote is short in characters. */
     private val DENSE = listOf("zh", "ja")
@@ -113,6 +125,7 @@ object Quotes {
         fun count(c: Char) = text.count { it == c }
         if (count('«') > count('»')) text += "»"
         if (count('「') > count('」')) text += "」"
+        if (count('"') % 2 == 1) text += "\""
         return text
     }
 
@@ -156,7 +169,10 @@ object Quotes {
         }
         var text = next()
         if (text.isEmpty() || (daily.empty != null && daily.empty.containsMatchIn(text))) return null
+        if (lang == "lt") return lithuanian(text, { next() })
         var author: String
+        // ro: „…” (the author)
+        if (lang == "ro") Regex("^([„“\"][\\s\\S]+[”“\"])\\s*\\(([^()]{2,80})\\)$").find(text)?.let { m -> text = m.groupValues[1] + " — " + m.groupValues[2] }
         val tail = DASH_TAIL.find(text)
         // a dash inside the quote ("… temporarily — you are the only one …") is not the author's: a long sentence after it is not a name
         val sentence = tail != null && Regex("[.!?…]$").containsMatchIn(tail.groupValues[1].trim()) && tail.groupValues[1].trim().split(Regex("\\s+")).size > 6
@@ -169,6 +185,16 @@ object Quotes {
         text = cleanQuote(text, lang)
         if (text.length < 3 || text.length > 600 || author.length > 120 || author.isEmpty()) return null
         return text to author
+    }
+
+    /** Lithuanian: "Keisti" (edit), a few quotes, their author, "daugiau … sentencijų" (more): one of the quotes by the date. */
+    private fun lithuanian(first: String, next: () -> String, now: Long = System.currentTimeMillis()): Pair<String, String>? {
+        val list = ArrayList<String>()
+        var line = first
+        while (line.isNotEmpty() && !line.startsWith("daugiau ") && list.size < 12) { if (line != "Keisti") list.add(line); line = next() }
+        if (list.size < 2 || !line.startsWith("daugiau ") || list.last().length > 120) return null       // not the box as it was
+        val author = list.removeAt(list.lastIndex)
+        return pickQuote(list.map { cleanQuote(it, "lt") }.filter { fits(it, "lt") }, now)?.let { it to author }
     }
 
     /** The editors' quote of the day from a main page's HTML. */

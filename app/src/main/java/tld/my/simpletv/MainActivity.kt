@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.lifecycle.lifecycleScope
 import tld.my.simpletv.ui.DesignScreen
+import tld.my.simpletv.ui.Dialogs
+import tld.my.simpletv.ui.captured
 import tld.my.simpletv.ui.HomeScreen
 import tld.my.simpletv.ui.KeyRead
 import tld.my.simpletv.ui.KeyReader
@@ -75,21 +77,33 @@ class MainActivity : ComponentActivity() {
                         when (val r = reader.read(e.nativeKeyEvent)) {
                             KeyRead.NotOurs -> false
                             KeyRead.Swallow -> true
-                            is KeyRead.Key -> { keys.handler(r.nav, r.repeat); true }
+                            is KeyRead.Key -> {
+                                val arrow = r.nav == tld.my.simpletv.ui.Nav.LEFT || r.nav == tld.my.simpletv.ui.Nav.RIGHT || r.nav == tld.my.simpletv.ui.Nav.UP || r.nav == tld.my.simpletv.ui.Nav.DOWN
+                                fun mark() = if (state.dialogs.current != null) state.dialogs.index else keys.mark()
+                                val before = if (arrow && state.config.navSound) mark() else null
+                                // a dialog over the screen has the keys
+                                if (state.dialogs.current != null) state.dialogs.key(r.nav) else keys.handler(r.nav, r.repeat)
+                                // a soft tick when the selection moved; none when there is nowhere to go
+                                if (before != null) { if (mark() != before) state.sound.tick() else state.sound.prepare() }
+                                true
+                            }
                         }
                     },
                 ) {
                     // the widgets' font follows Settings → Widgets → Font
                     val font = state.config.clockFont
                     SideEffect { WidgetFont.id = font }
+                    Box(Modifier.fillMaxSize().captured(state.under)) {
                     HomeScreen(state, keys, active = state.screen == Screen.HOME)
                     if (state.screen == Screen.SETTINGS) Box(Modifier.fillMaxSize().graphicsLayer {
                         // Settings fades whole under the screen saver
                         val now = state.saver.frameMs
                         alpha = if (now == 0L) 1f else 1f - state.saver.progress(now)
                     }) { SettingsPanel(state, keys) }
-                    // the banners, over every screen
-                    tld.my.simpletv.ui.Notices(state.notices, state.wall, state.cardLook, state.cardLookBefore, state.cardGlass, state.config.shadows)
+                    }
+                    // the dialogs and the banners, over every screen, on glass made of what is under them
+                    Dialogs(state.dialogs, state.under, state.config)
+                    tld.my.simpletv.ui.Notices(state.notices, state.under, state.config)
                 }
             }
         }
@@ -116,6 +130,11 @@ class MainActivity : ComponentActivity() {
         inFront = false
         state.pause()
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        state.passage.hide()
     }
 
     override fun onDestroy() {

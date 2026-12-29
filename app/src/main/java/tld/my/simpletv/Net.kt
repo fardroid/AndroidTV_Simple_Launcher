@@ -7,7 +7,7 @@ import java.net.URL
 
 object Net {
     /** Wikimedia asks scripts to say who they are. */
-    const val AGENT = "SimpleTVLauncher/1.3 (Android TV; https://github.com/fardroid/AndroidTV_Simple_Launcher)"
+    const val AGENT = "SimpleTVLauncher/1.4 (Android TV; https://github.com/fardroid/AndroidTV_Simple_Launcher)"
 
     fun fetchText(url: String, timeoutMs: Int = 15_000, maxBytes: Int = 3 * 1048576): String {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -46,8 +46,20 @@ object Net {
         return String(bytes, charset)
     }
 
+    /** A reply's bytes, whatever they are (at most `max`), or null. */
+    fun fetchBytes(url: String, timeoutMs: Int, max: Int): ByteArray? = runCatching {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
+            c.setRequestProperty("User-Agent", AGENT)
+            if (c.responseCode in 200..299) c.inputStream.use { readUpTo(it, max) } else null
+        } finally { c.disconnect() }
+    }.getOrNull()
+
     /** The latest release, null when GitHub has none. Throws when it cannot be asked. */
     fun latestRelease(): UpdateInfo? = Updates.parse(fetchText(Updates.LATEST, 15_000, 200_000))
+        // what it brings, for the question before the update (without it, the question comes with no list)
+        ?.let { u -> u.copy(news = runCatching { fetchText(Updates.NEWS, 15_000, 200_000) }.getOrDefault("")) }
 
     /** Every news source, read one after another; one that cannot be read is left out (an error only when none can). */
     fun news(sources: List<String>, key: String): NewsData {
@@ -91,6 +103,8 @@ object Net {
         val day = Quotes.dayKey(now)
         val found = runCatching { dailyQuote(code) }.getOrNull()
         if (found != null) return Quote(found.first, found.second, code, day, "daily")
+        // a language without its own: the English quote, kept as the one shown for it
+        if (code !in Quotes.BY_AUTHOR) return quote(Language.EN, store, now).copy(lang = code)
         val p = pickedQuote(code, now, store)
         return Quote(p.first, p.second, code, day, "picked")
     }

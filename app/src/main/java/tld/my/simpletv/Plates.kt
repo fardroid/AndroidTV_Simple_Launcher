@@ -21,18 +21,23 @@ object Plates {
     const val MAP_H = 9
     const val SCREEN_W = 1920
     const val SCREEN_H = 1080
-    const val BOARD_HEIGHT = 686
+    /** Everything on the board is whole cells of 40 px: the places, the widths, the heights and the gaps, so that the widgets moved
+     *  by hand (Arrange.kt) stand on the same lines as the launcher's own layout (Simple LG launcher 2.6.1). */
+    const val CELL = 40
+    const val BOARD_HEIGHT = 17 * CELL
+    /** the space above the cards (and under them) is never less */
+    const val MIN_TOP = 16
     const val TILE = 150
     const val TILE_LABEL = 25
     const val FOCUS_SCALE = 1.12f
 
-    const val BOARD_GAP = 40
+    const val BOARD_GAP = CELL
     private const val LEFT_WIDTH = 880
     private const val RIGHT_WIDTH = 600
     private const val THIRD_WIDTH = 560
     /** the quote of the day under the calendar or the news: the same height in two columns and in three, so its text (fitted to
      *  the card) comes out the same size whichever cards are on */
-    const val QUOTE_HEIGHT = 176
+    const val QUOTE_HEIGHT = 4 * CELL
     private const val CLOCK_PAD = 12
     private const val CLOCK_SIDE = 40
 
@@ -41,14 +46,22 @@ object Plates {
     /** What the clock shows, which sets its height. */
     data class ClockShape(val size: Int, val showDate: Boolean, val dateSize: Int, val period: Boolean)
 
-    data class Cards(val weather: Boolean, val calendar: Boolean, val news: Boolean, val quote: Boolean, val clock: ClockShape)
+    /** `weatherDetail`: Settings → Widgets → Weather → Detail (0 now only, 1 and the days, 2 and the hours); `cardSize`: the text
+     *  size of the cards, %. */
+    data class Cards(val weather: Boolean, val calendar: Boolean, val news: Boolean, val quote: Boolean, val clock: ClockShape, val weatherDetail: Int = 2, val cardSize: Int = 100)
 
     class Column(val x: Int, val w: Int, val cards: List<Pair<CardId, Rect>>)
 
     /** Where the cards stand: in columns, 40 px apart, all ending on the same line (src/lib/boardlayout.ts of the webOS app).
      *  Two columns (880 + 600): the clock and the weather; the calendar or the news, with the quote under it. Three columns of 560
      *  when the calendar and the news are both on: the clock and the weather, the calendar, the news (with the quote under it). */
-    class Board(val narrow: Boolean, val columns: List<Column>) {
+    class Board(
+        val narrow: Boolean, val columns: List<Column>,
+        /** placed by hand (Arrange.layoutOf): the clock's card decides its digits' size, the weather's height its detail */
+        val custom: Boolean = false,
+        /** the weather has days to choose from (only with the hours); the remote steps onto it anyway */
+        val weatherFocus: Boolean = true,
+    ) {
         val cards: Map<CardId, Rect> = columns.flatMap { it.cards }.toMap()
         fun rect(id: CardId): Rect? = cards[id]
     }
@@ -61,11 +74,23 @@ object Plates {
     /** The height of the date's line under the time in a narrow column. */
     fun narrowDateLine(clock: ClockShape): Int = (32.0 * clock.dateSize / 100 * 1.2).roundToInt()
 
-    /** The clock card's height. Wide: the digits beside the date. Narrow: the date under the digits, on one line. */
-    fun clockHeight(clock: ClockShape, narrow: Boolean): Int =
-        if (!narrow) clock.size + 2 * CLOCK_PAD else narrowClockSize(clock) + 2 * CLOCK_PAD + if (clock.showDate) narrowDateLine(clock) + 8 else 0
+    private fun cellsUp(px: Double) = ceil(px / CELL - 1e-6).toInt() * CELL
 
-    fun clockHeight(c: Config) = clockHeight(clockShape(c), false)
+    /** The clock card's height, in whole cells. Wide: the digits beside the date, the nearest cell (the digits are drawn well inside
+     *  their line). Narrow: the date under the digits, on one line, the next cell up. */
+    fun clockHeight(clock: ClockShape, narrow: Boolean): Int =
+        if (!narrow) ((clock.size + 2.0 * CLOCK_PAD) / CELL).roundToInt() * CELL
+        else cellsUp((narrowClockSize(clock) + 2 * CLOCK_PAD + if (clock.showDate) narrowDateLine(clock) + 8 else 0).toDouble())
+
+    /** The weather card's height for its detail in the launcher's own layout; null: what is left of the column (with the hours). */
+    fun weatherHeight(detail: Int, cardSize: Int): Int? {
+        if (detail >= 2) return null
+        val k = cardSize / 100.0
+        // 26 above and below, the "now" line 68; the days 6 under it: a column of 92 (and 13 between its lines), 14 above and below
+        var h = 26 + 68 * k + 26
+        if (detail == 1) h += 6 + 92 * k + 13 + 28
+        return cellsUp(h)
+    }
 
     /** The cards that share a column take its height: fixed ones first, the others share what is left. */
     private fun stack(ids: List<CardId>, x: Int, w: Int, top: Int, fixed: (CardId, Boolean) -> Int?): Column {
@@ -101,6 +126,7 @@ object Plates {
         val fixed = { id: CardId, alone: Boolean ->
             when (id) {
                 CardId.CLOCK -> clockHeight(on.clock, three)
+                CardId.WEATHER -> weatherHeight(on.weatherDetail, on.cardSize)
                 CardId.QUOTE -> if (alone) BOARD_HEIGHT else QUOTE_HEIGHT
                 else -> null
             }
@@ -108,20 +134,20 @@ object Plates {
         val columns = lists.mapIndexed { i, ids ->
             stack(ids, x, widths[i], top, fixed).also { x += widths[i] + BOARD_GAP }
         }
-        return Board(three, columns)
+        return Board(three, columns, weatherFocus = on.weatherDetail >= 2)
     }
 
-    /** The cards the remote can step onto (the clock and the quote are only read). */
-    val FOCUSABLE = listOf(CardId.WEATHER, CardId.CALENDAR, CardId.NEWS)
+    // Every card can be stepped onto, also one with nothing to choose on it (the clock, the quote, the weather without its hours):
+    // holding OK on it opens the edit mode of the widgets, on it (Arrange.kt).
 
-    /** The card the remote steps onto from the app row in column `index`: the lowest one it can step onto. */
-    fun entryCard(board: Board, index: Int): CardId? = board.columns.getOrNull(index)?.cards?.map { it.first }?.lastOrNull { it in FOCUSABLE }
+    /** The card the remote steps onto from the app row in column `index`: the lowest one. */
+    fun entryCard(board: Board, index: Int): CardId? = board.columns.getOrNull(index)?.cards?.lastOrNull()?.first
 
-    /** The column whose middle is closest to `x` among those with a card the remote can step onto (-1: none). */
+    /** The column closest to `x` (-1: none). */
     fun columnAt(board: Board, x: Float): Int {
         var best = -1; var distance = Float.MAX_VALUE
         board.columns.forEachIndexed { i, c ->
-            if (c.cards.none { it.first in FOCUSABLE }) return@forEachIndexed
+            if (c.cards.isEmpty()) return@forEachIndexed
             val d = if (x < c.x) c.x - x else if (x > c.x + c.w) x - c.x - c.w else 0f
             if (d < distance) { distance = d; best = i }
         }
@@ -140,17 +166,12 @@ object Plates {
         return null
     }
 
-    /** The card above (-1) or below (+1) `id` in its column that the remote can step onto (null: none). */
+    /** The card above (-1) or below (+1) `id` in its column (null: none). */
     fun nextInColumn(board: Board, id: CardId, step: Int): CardId? {
         for (column in board.columns) {
             val i = column.cards.indexOfFirst { it.first == id }
             if (i == -1) continue
-            var j = i + step
-            while (j in column.cards.indices) {
-                if (column.cards[j].first in FOCUSABLE) return column.cards[j].first
-                j += step
-            }
-            return null
+            return column.cards.getOrNull(i + step)?.first
         }
         return null
     }
@@ -164,6 +185,21 @@ object Plates {
         val w = if (c.tileShape == TileShape.BANNER) (h * 16f / 9f).roundToInt() else h
         val label = min(30, max(16, (TILE_LABEL * scale).roundToInt()))
         return Dock(w, h, label, if (c.showLabels) (label * 2.4f + 14).roundToInt() else 0)
+    }
+
+    /** How far the row's plate reaches past the tiles on each side: above them the focused tile's growth (it grows up from its bottom
+     *  edge) and as much again; 36 px at 100 %, so that it is as round as a card. */
+    fun rowPlatePad(iconScale: Int): Int { val tile = TILE * iconScale / 100.0; return (tile * (FOCUS_SCALE - 1) + tile * 0.12).roundToInt() }
+
+    /** The corners of the tiles, and of the row's plate round them. */
+    fun tileRadius(iconScale: Int) = 24f * iconScale / 100f
+    fun rowPlateRadius(iconScale: Int) = tileRadius(iconScale) + rowPlatePad(iconScale)
+
+    /** The top of the focused (grown) tile, or of the row's plate when it has one: the widgets end over it. */
+    fun focusTop(c: Config): Int {
+        val d = dock(c)
+        val rowsTop = SCREEN_H - c.bottomMargin - (d.tileH + d.labelBlock)
+        return if (c.rowPlate) rowsTop - rowPlatePad(c.iconScale) else (rowsTop - d.tileH * (FOCUS_SCALE - 1.0)).roundToInt()
     }
 
     /** The line over the row (a new version): its height, the gap under it down to the top of the selected (grown) tile, and the
@@ -183,13 +219,8 @@ object Plates {
         return down to up
     }
 
-    /** The board keeps its size; it stands so that the space above it and the space down to the selected (grown) tile are the same. */
-    fun boardTop(c: Config): Int {
-        val d = dock(c)
-        val rowsTop = SCREEN_H - c.bottomMargin - (d.tileH + d.labelBlock)
-        val biggestTop = rowsTop - d.tileH * (FOCUS_SCALE - 1)
-        return max(16, ((biggestTop - BOARD_HEIGHT) / 2).roundToInt())
-    }
+    /** The board keeps its size; it stands so that the space above it and the space down to the row are the same. */
+    fun boardTop(c: Config): Int = max(MIN_TOP, ((focusTop(c) - BOARD_HEIGHT) / 2.0).roundToInt())
 
     /** Pixel shift (OLED care): the loop of eight places the home screen goes round, one step a minute. A port of the webOS
      *  launcher's pixelshift.ts. */
@@ -234,14 +265,20 @@ object Plates {
     /** `map` is the wallpaper's brightness grid (null: the plain dark background). In AUTO all the plates get one look,
      *  chosen for the brightest place any of them covers (white text has to read on every one); a light plate next to a
      *  dark one looks like a mistake. */
-    fun looks(mode: PlateMode, map: FloatArray?, board: Board, plate: Long = DEFAULT_PLATE, mid: Long = DEFAULT_MID): PlateLook = when (mode) {
+    fun looks(mode: PlateMode, map: FloatArray?, board: Board, plate: Long = DEFAULT_PLATE, mid: Long = DEFAULT_MID): PlateLook =
+        looks(mode, map, lookRects(board), plate, mid)
+
+    /** As above, for these places on the screen. */
+    fun looks(mode: PlateMode, map: FloatArray?, rects: List<Rect>, plate: Long = DEFAULT_PLATE, mid: Long = DEFAULT_MID): PlateLook = when (mode) {
         PlateMode.LIGHT -> light(mid)
         PlateMode.DARK -> dark(plate)
         // no colour, only the glass (the card in focus lights up as on the others)
         PlateMode.NEUTRAL -> PlateLook(0L, argb(0.10f, 255, 255, 255))
-        PlateMode.AUTO -> if (map == null) light(mid) else lookFor(lookRects(board).maxOfOrNull { regionBrightness(map, it) } ?: 0f, plate, mid)
+        // no plate at all: the text on the picture, with a shadow
+        PlateMode.NONE -> PlateLook(0L, 0L)
+        PlateMode.AUTO -> if (map == null) light(mid) else lookFor(rects.maxOfOrNull { regionBrightness(map, it) } ?: 0f, plate, mid)
     }
 
     /** The places whose brightness chooses the look: the cards (or, with none, nothing). */
-    private fun lookRects(board: Board) = board.cards.values.filter { it.h > 0 }
+    fun lookRects(board: Board) = board.cards.values.filter { it.h > 0 }
 }

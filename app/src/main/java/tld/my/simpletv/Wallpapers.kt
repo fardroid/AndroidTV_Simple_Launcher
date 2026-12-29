@@ -39,10 +39,15 @@ object Wallpapers {
     /** Every picture: the bundled ones ("asset:" + name), then the box's own folder (absolute paths), each A to Z. */
     fun list(context: Context): List<String> {
         val bundled = (context.assets.list(ASSET_DIR) ?: emptyArray()).filter { PICTURE.matches(it) }.sorted().map { "asset:$it" }
-        val own = folder(context)?.listFiles()?.filter { it.isFile && PICTURE.matches(it.name) && !it.name.startsWith(".") }
-            ?.sortedBy { it.name.lowercase() }?.map { it.absolutePath } ?: emptyList()
-        return bundled + own
+        return bundled + own(context).map { it.absolutePath }
     }
+
+    /** The user's own pictures in the launcher's folder, A to Z. */
+    fun own(context: Context): List<File> = folder(context)?.listFiles()?.filter { it.isFile && PICTURE.matches(it.name) && !it.name.startsWith(".") }
+        ?.sortedBy { it.name.lowercase() } ?: emptyList()
+
+    /** A picture's file as it is, for the phone's page. */
+    fun bytes(context: Context, id: String): ByteArray? = runCatching { open(context, id).use { it.readBytes() } }.getOrNull()
 
     /** A picture's bytes: a bundled one ("asset:name"), one of the box's library ("content:…"), or a file. */
     private fun open(context: Context, id: String): java.io.InputStream = when {
@@ -126,7 +131,7 @@ object Wallpapers {
     val SHADE_STOPS = floatArrayOf(0f, 0.35f, 0.55f, 1f)
 
     /** Brightness grid: the picture drawn at 64 x 36, the mean of each 4 x 4 block. */
-    private fun brightnessMap(screen: Bitmap): FloatArray {
+    fun brightnessMap(screen: Bitmap): FloatArray {
         val small = Bitmap.createScaledBitmap(screen, 64, 36, true)
         val px = IntArray(64 * 36)
         small.getPixels(px, 0, 64, 0, 0, 64, 36)

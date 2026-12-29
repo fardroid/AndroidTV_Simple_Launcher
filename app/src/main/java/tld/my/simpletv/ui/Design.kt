@@ -73,14 +73,18 @@ fun text(size: Float, weight: Int = 400, color: Color = Hue.textPrimary, lineHei
 /** A soft shadow like CSS box-shadow: drawn only outside the rounded shape (so a see-through card stays clear),
  *  `blur` as CSS gives it (the blur radius), `dy` down. */
 fun Modifier.softShadow(radius: Float, blur: Float, dy: Float, color: Color, enabled: Boolean = true): Modifier =
-    if (!enabled) this else drawBehind {
-        val path = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius.dp2px(this@drawBehind)))) }
+    if (!enabled) this else drawBehind { drawSoftShadow(size, radius, blur, dy, color) }
+
+/** The same for a box of `box` px at the origin. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSoftShadow(box: androidx.compose.ui.geometry.Size, radius: Float, blur: Float, dy: Float, color: Color) {
+        val size = box
+        val path = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius.dp2px(this@drawSoftShadow)))) }
         clipPath(path, ClipOp.Difference) {
             drawIntoCanvas { c ->
                 val r = radius.dp2px(this)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     this.color = color.copy(alpha = 1f).toArgb()
-                    setShadowLayer((blur * 0.5f / 0.57735f).dp2px(this@drawBehind).coerceAtLeast(1f), 0f, dy.dp2px(this@drawBehind), color.toArgb())
+                    setShadowLayer((blur * 0.5f / 0.57735f).dp2px(this@drawSoftShadow).coerceAtLeast(1f), 0f, dy.dp2px(this@drawSoftShadow), color.toArgb())
                 }
                 c.nativeCanvas.drawRoundRect(0f, 0f, size.width, size.height, r, r, paint)
             }

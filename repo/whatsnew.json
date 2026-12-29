@@ -1,0 +1,18 @@
+{
+	"1.4.0": {
+		"en": [
+			"Arrange the widgets with the remote: hold OK on one to move it and change its size",
+			"A background under the app row, in the widgets' look, and glass icons: the logos alone in one colour",
+			"Set up from a phone: Settings → Home screen → Set up from a phone, no app needed",
+			"Websites as tiles, your own photos and your own icons, sent from the phone",
+			"22 more languages, 35 in all, and a soft click when you move, if you like"
+		],
+		"ru": [
+			"Расставляйте виджеты пультом: удержите OK на виджете, чтобы двигать его и менять размер",
+			"Подложка под рядом приложений в стиле виджетов и стеклянные иконки: одни логотипы в один цвет",
+			"Настройка с телефона: Настройки → Главный экран → «Настроить с телефона», приложение не нужно",
+			"Сайты плитками, свои фото и свои иконки: всё отправляется с телефона",
+			"Ещё 22 языка, всего 35, и мягкий звук навигации по желанию"
+		]
+	}
+}
