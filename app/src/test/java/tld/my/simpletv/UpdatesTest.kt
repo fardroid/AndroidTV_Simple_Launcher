@@ -51,4 +51,12 @@ class UpdatesTest {
         assertEquals(7L to null, Updates.fromJson(Updates.toJson(null, 7)))
         assertNull(Updates.fromJson("garbage")); assertNull(Updates.fromJson(null))
     }
+
+    @Test fun whatANewVersionBrings() {
+        val news = """{"1.5.0":{"en":["e5"],"ru":["r5"]},"1.4.1":{"en":["e41",""]},"1.4.0":{"en":["old"]},"2.0.0":{"en":["later"]}}"""
+        assertEquals(listOf("r5", "e41"), Updates.whatsNew(news, "1.4.0", "1.5.0", "ru"))
+        assertEquals(emptyList<String>(), Updates.whatsNew("", "1.4.0", "1.5.0", "ru"))
+        val u = UpdateInfo("1.5.0", "https://github.com/x", "", news = news)
+        assertEquals(u, Updates.fromJson(Updates.toJson(u, 5))!!.second)
+    }
 }

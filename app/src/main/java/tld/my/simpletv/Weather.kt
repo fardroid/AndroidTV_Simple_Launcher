@@ -189,22 +189,5 @@ object Weather {
             o.getLong("at"))
     } catch (_: Exception) { null }
 
-    /** A few cities to pick without typing (the picker can also search any place by name). */
-    val PRESET_CITIES get() = listOf(
-        City(str(R.string.milan), 45.46427, 9.18951, str(R.string.lombardy_italy)),
-        City(str(R.string.baku), 40.4093, 49.8671, str(R.string.azerbaijan)),
-        City(str(R.string.moscow), 55.7558, 37.6173, str(R.string.russia)),
-        City(str(R.string.saint_petersburg), 59.9343, 30.3351, str(R.string.russia)),
-        City(str(R.string.tbilisi), 41.7151, 44.8271, str(R.string.georgia)),
-        City(str(R.string.istanbul), 41.0082, 28.9784, str(R.string.turkey)),
-        City(str(R.string.dubai), 25.2048, 55.2708, str(R.string.uae)),
-        City(str(R.string.rome), 41.9028, 12.4964, str(R.string.italy)),
-        City(str(R.string.berlin), 52.52, 13.405, str(R.string.germany)),
-        City(str(R.string.paris), 48.8566, 2.3522, str(R.string.france)),
-        City(str(R.string.london), 51.5074, -0.1278, str(R.string.united_kingdom)),
-        City(str(R.string.madrid), 40.4168, -3.7038, str(R.string.spain)),
-        City(str(R.string.new_york), 40.7128, -74.006, str(R.string.usa)),
-    )
-
     fun validCoords(lat: Double, lon: Double) = abs(lat) <= 90 && abs(lon) <= 180
 }

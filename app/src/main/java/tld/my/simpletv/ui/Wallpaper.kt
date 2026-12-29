@@ -66,24 +66,33 @@ class WallState {
     fun replace(slide: Slide) {
         if (slide.id == current?.id) current = slide
     }
+
+    /** Another picture at once, without a fade (what is under a dialog or a banner, ui/Under.kt). */
+    fun put(slide: Slide?) { previous = null; current = slide }
 }
 
 /** The bevels of liquid glass (Lens.bevel), made in the background once for each picture and card and kept while that picture
  *  is on the screen or fading out. Reading one that is not made yet starts making it; the card redraws when it is there. */
 class LensCache(private val scope: kotlinx.coroutines.CoroutineScope) {
     private val made = androidx.compose.runtime.mutableStateMapOf<String, ImageBitmap>()
+    /** the keys in the order they were made: the oldest go first when there are many (the widgets being moved, the row scrolled) */
+    private val order = ArrayDeque<String>()
     private val making = mutableSetOf<String>()
 
-    private fun key(slide: Slide, rect: Rect) = "${slide.id}#${System.identityHashCode(slide.frost)}#${rect.x},${rect.y},${rect.w},${rect.h}"
+    private fun key(slide: Slide, rect: Rect, corner: Float) = "${slide.id}#${System.identityHashCode(slide.frost)}#${rect.x},${rect.y},${rect.w},${rect.h},$corner"
 
-    fun bevel(slide: Slide, rect: Rect): ImageBitmap? {
-        val k = key(slide, rect)
+    fun bevel(slide: Slide, rect: Rect, corner: Float = PLATE_RADIUS): ImageBitmap? {
+        val k = key(slide, rect, corner)
         made[k]?.let { return it }
-        if (making.add(k)) scope.launch(kotlinx.coroutines.Dispatchers.Default) {
-            val bmp = runCatching { tld.my.simpletv.Lens.bevel(slide.frost.asAndroidBitmap(), rect, 1f).asImageBitmap() }.getOrNull()
+        if (making.add(k)) scope.launch(LENSES) {
+            val bmp = runCatching { tld.my.simpletv.Lens.bevel(slide.frost.asAndroidBitmap(), rect, 1f, corner).asImageBitmap() }.getOrNull()
             kotlinx.coroutines.withContext(androidx.compose.ui.platform.AndroidUiDispatcher.Main) {
                 making.remove(k)
-                if (bmp != null) made[k] = bmp
+                if (bmp != null) {
+                    made[k] = bmp
+                    order.addLast(k)
+                    while (order.size > 1 && order.sumOf { (made[it]?.let { b -> b.width * b.height } ?: 0) } > MOST) order.removeFirst().let { made.remove(it) }
+                }
             }
         }
         return null
@@ -92,9 +101,22 @@ class LensCache(private val scope: kotlinx.coroutines.CoroutineScope) {
     /** Only the bevels of these pictures are kept (each card's is about a megabyte). */
     fun keep(slides: List<Slide?>) {
         val keys = slides.filterNotNull().map { "${it.id}#${System.identityHashCode(it.frost)}#" }
-        made.keys.filter { k -> keys.none { k.startsWith(it) } }.forEach { made.remove(it) }
+        val gone = order.filter { k -> keys.none { k.startsWith(it) } }.toSet()
+        if (gone.isEmpty()) return
+        order.removeAll(gone)
+        gone.forEach { made.remove(it) }
+    }
+
+    private companion object {
+        /** pixels kept, 4 bytes each: 24 MB */
+        const val MOST = 6 * 1024 * 1024
+        /** two at a time: the box has other things to do */
+        val LENSES = kotlinx.coroutines.Dispatchers.Default.limitedParallelism(2)
     }
 }
+
+/** The bevel a plate was last drawn with: shown, stretched to its size now, until the one for its new place is made. */
+class BevelMemo { var slide: String? = null; var image: ImageBitmap? = null }
 
 /** How the cards' glass is drawn: its kind, how much darker the picture is (Dim the picture) and where liquid glass's bevels come
  *  from. */
@@ -137,7 +159,10 @@ fun Background(wall: WallState, pictures: Boolean, dim: Float = 0f, shade: () ->
 }
 
 /** A card on the design screen at `rect`: its soft shadow, the frosted glass (the blurred wallpaper lined up with the picture
- *  behind), its colour, its rim, and while the remote is on it a brighter layer and a small growth. */
+ *  behind), its colour, its rim, and while the remote is on it a brighter layer and a small growth. `bare`: no plate at all, the
+ *  words right on the picture (Card background: Off). `glide`: it goes to a new place and size on its way (the edit mode of the
+ *  widgets): what is on it is laid out once, for where it goes, and drawn stretched meanwhile, so that no text is laid out anew in
+ *  every frame. */
 @Composable
 fun Plate(
     rect: Rect,
@@ -149,81 +174,132 @@ fun Plate(
     focused: Boolean = false,
     /** the pixel shift the cards are drawn with now (design px): the glass takes the picture from where the card really is */
     shift: Pair<Int, Int> = 0 to 0,
+    bare: Boolean = false,
+    glide: Boolean = false,
+    /** drawn moved by this (px) and grown, and as faded: the edit mode's */
+    lifted: Boolean = false,
+    shake: () -> Pair<Float, Float> = { 0f to 0f },
+    fade: Float = 1f,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val focus by animateFloatAsState(if (focused) 1f else 0f, tween(130, easing = Ease.out), label = "focus")
-    val onScreen = Rect(rect.x + shift.first, rect.y + shift.second, rect.w, rect.h)
+    val focus by animateFloatAsState(if (focused || lifted) 1f else 0f, tween(130, easing = Ease.out), label = "focus")
+    val memo = androidx.compose.runtime.remember { BevelMemo() }
+    // where it is on its way: from the last place to `rect`
+    val way = androidx.compose.runtime.remember { Animatable(1f) }
+    val places = androidx.compose.runtime.remember { arrayOf(rect, rect) }      // from, to
+    fun now(t: Float): FloatArray {
+        val (a, b) = places
+        fun mix(x: Int, y: Int) = x + (y - x) * t
+        return floatArrayOf(mix(a.x, b.x), mix(a.y, b.y), mix(a.w, b.w), mix(a.h, b.h))
+    }
+    // a new place: from where the card is now
+    val fresh = places[1] != rect
+    if (fresh) {
+        val at = now(way.value)
+        places[0] = if (glide) Rect(at[0].roundToInt(), at[1].roundToInt(), at[2].roundToInt(), at[3].roundToInt()) else rect
+        places[1] = rect
+    }
+    val started = androidx.compose.runtime.remember(rect) { androidx.compose.runtime.mutableStateOf(!fresh || !glide) }
+    androidx.compose.runtime.LaunchedEffect(rect) {
+        if (started.value) return@LaunchedEffect
+        way.snapTo(0f); started.value = true
+        way.animateTo(1f, tween(260, easing = Ease.out))
+    }
+    fun t() = if (!started.value) 0f else way.value
+    val rest = Rect(rect.x + shift.first, rect.y + shift.second, rect.w, rect.h)
+    val scaleNow = { 1f + 0.02f * focus }
     Box(
         Modifier
-            .offset(rect.x.dp, rect.y.dp)
-            .size(rect.w.dp, rect.h.dp)
-            .graphicsLayer { val s = 1f + 0.02f * focus; scaleX = s; scaleY = s }
-            .softShadow(PLATE_RADIUS, 70f, 34f, Color(0x73000000), shadow)
-            .plate({ onScreen }, onScreen, wall, look, previousLook, glass, { focus }, shadow),
-        content = content,
-    )
+            .offset { val n = now(t()); IntOffset((n[0] * density).roundToInt(), (n[1] * density).roundToInt()) }
+            .graphicsLayer {
+                val n = now(t()); val s = scaleNow(); val (dx, dy) = shake()
+                // grown round the middle of the card as it is drawn now
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(n[2] / 2 / rect.w, n[3] / 2 / rect.h)
+                scaleX = s; scaleY = s; alpha = fade; translationX = dx * density; translationY = dy * density
+                // (a see-through layer cuts at its bounds, the shadow with them)
+                compositingStrategy = if (fade < 1f) androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha else androidx.compose.ui.graphics.CompositingStrategy.Auto
+            }
+            .then(if (bare) Modifier else Modifier.plate(
+                { val n = now(t()); Rect((n[0] + shift.first).roundToInt(), (n[1] + shift.second).roundToInt(), n[2].roundToInt(), n[3].roundToInt()) },
+                rest, wall, look, previousLook, glass, { if (focused) focus else 0f }, shadow, memo = memo, scaleNow = scaleNow))
+            .size(rect.w.dp, rect.h.dp),
+    ) {
+        Box(Modifier.size(rect.w.dp, rect.h.dp).graphicsLayer {
+            val n = now(t())
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+            scaleX = n[2] / rect.w; scaleY = n[3] / rect.h
+        }, content = content)
+    }
 }
 
 /** The cards' corners: 60 px (36 before 1.3.1) with every kind of glass, so that liquid glass's bevel, never wider than the
  *  corner's radius, can be wide, and the cards keep their shape when the glass is changed (as Simple LG launcher 2.2.7). */
 const val PLATE_RADIUS = 60f
 
-/** The plate of a card (or a banner) drawn behind what it holds: the glass, the dimming, its colour, the focus layer and the rim.
- *  `at`: where it is on the screen now (design px), which lines the glass up with the picture behind; `rest`: where it rests, for
- *  which liquid glass's bevel is made (drawn only while it is there); `focus`: 0-1, how far it has grown in focus (the picture
- *  behind is drawn shrunk back by it, so it stays still). */
-fun Modifier.plate(at: () -> Rect, rest: Rect, wall: WallState, look: PlateLook, previousLook: PlateLook?, glass: GlassStyle?, focus: () -> Float = { 0f },
-    shadow: Boolean = false, shadowBlur: Float = 70f, shadowDy: Float = 34f, shadowColor: Color = Color(0x73000000)): Modifier =
+/** The plate of a card, the row, a glass tile, a dialog or a banner, drawn behind what it holds: its shadow, the glass, the dimming,
+ *  its colour, the focus layer and the rim. `at`: where it is on the screen now and how large (design px), which lines the glass up
+ *  with the picture behind; `rest`: where it rests, for which liquid glass's bevel is made (null: not yet, it is on its way);
+ *  `focus`: 0-1, the stronger layer; `light`: white over it (a glass tile); `scaleNow`, `pivotY`: how much the layer it is drawn in
+ *  has grown and round which point of its height (the picture behind is drawn shrunk back by it, so it stays still). */
+fun Modifier.plate(at: () -> Rect, rest: Rect?, wall: WallState, look: PlateLook, previousLook: PlateLook?, glass: GlassStyle?, focus: () -> Float = { 0f },
+    shadow: Boolean = false, shadowBlur: Float = 70f, shadowDy: Float = 34f, shadowColor: Color = Color(0x73000000),
+    radius: Float = PLATE_RADIUS, memo: BevelMemo? = null, light: () -> Float = { 0f }, scaleNow: () -> Float = { 1f }, pivotY: Float = 0.5f, base: Color? = null, outerShadow: Boolean = true): Modifier =
     drawBehind {
-        val r = PLATE_RADIUS * density
-        val f = focus()
         val now = at()
-        val shape = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r))) }
+        if (now.w <= 0 || now.h <= 0) return@drawBehind
+        val r = radius * density
+        val f = focus()
+        val box = Size(now.w * density, now.h * density)
+        if (shadow && outerShadow) drawSoftShadow(box, radius, shadowBlur, shadowDy, shadowColor)
+        val shape = Path().apply { addRoundRect(RoundRect(0f, 0f, box.width, box.height, CornerRadius(r))) }
         val t = if (wall.previous == null) 1f else wall.fade.value
+        val liquid = glass?.kind == tld.my.simpletv.GlassKind.LIQUID
         clipPath(shape) {
+            if (base != null) drawRect(base, size = box)
             if (glass != null) {
-                val grow = 1f + 0.02f * f
                 val dst = IntSize((1920 * density).roundToInt(), (1080 * density).roundToInt())
                 val origin = IntOffset((-now.x * density).roundToInt(), (-now.y * density).roundToInt())
-                scale(1f / grow, pivot = center) {
+                scale(1f / scaleNow(), pivot = Offset(box.width / 2, box.height * pivotY)) {
                     wall.previous?.let { drawImage(it.frost, dstOffset = origin, dstSize = dst, filterQuality = FilterQuality.Low) }
                     wall.current?.let { drawImage(it.frost, dstOffset = origin, dstSize = dst, alpha = t, filterQuality = FilterQuality.Low) }
                 }
                 // liquid glass: the bent picture on the bevel, over it. A card in focus is 2 % larger: its bevel is worked out for that
                 // size and place too (as the webOS launcher's shader does every frame), and the two cross-fade as it grows, instead
                 // of the resting one being stretched
-                if (glass.kind == tld.my.simpletv.GlassKind.LIQUID && now == rest) {
-                    val full = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                    val big = grownRect(rest)
-                    fun bevelOf(s: Slide, alpha: Float) {
-                        val small = glass.lenses.bevel(s, rest)
-                        val large = if (f > 0f || glass.focusable) glass.lenses.bevel(s, big) else null
-                        if (f > 0f && large != null) {
+                if (liquid) {
+                    val full = IntSize(box.width.roundToInt(), box.height.roundToInt())
+                    fun bevelOf(s: Slide, alpha: Float, newest: Boolean) {
+                        val own = rest?.let { glass.lenses.bevel(s, it, radius) }
+                        if (own != null && newest) { memo?.slide = s.id; memo?.image = own }
+                        val small = own ?: memo?.image?.takeIf { memo.slide == s.id }
+                        val large = if (glass.focusable && rest != null) glass.lenses.bevel(s, grownRect(rest), radius) else null
+                        if (f > 0f && large != null && now == rest) {
                             small?.let { drawImage(it, dstSize = full, alpha = alpha * (1f - f), filterQuality = FilterQuality.Low) }
                             drawImage(large, dstSize = full, alpha = alpha * (if (small == null) 1f else f), filterQuality = FilterQuality.Low)
                         } else small?.let { drawImage(it, dstSize = full, alpha = alpha, filterQuality = FilterQuality.Low) }
                     }
-                    wall.previous?.let { bevelOf(it, 1f) }
-                    wall.current?.let { bevelOf(it, t) }
+                    wall.previous?.let { bevelOf(it, 1f, false) }
+                    wall.current?.let { bevelOf(it, t, true) }
                 }
-                if (glass.dim > 0f) drawRect(Color.Black, alpha = glass.dim)
+                if (glass.dim > 0f) drawRect(Color.Black, size = box, alpha = glass.dim)
             }
             // the card's shadow falls on the picture behind it, which shows through the glass: under the card too, not only
             // round it (a light card in a dark frame looked lit from inside). Even all over, as dark as at the card's sides: a
             // shadow thinning out towards the edges, as a real one does, made the edges look lit, like sanded glass
-            if (shadow) drawRect(Color.Black, alpha = shadowColor.alpha * 0.5f)
+            if (shadow) drawRect(Color.Black, size = box, alpha = shadowColor.alpha * 0.5f)
             val bg = if (previousLook == null) Color(look.bg) else lerp(Color(previousLook.bg), Color(look.bg), t)
-            drawRect(bg)
-            if (f > 0f) drawRect(Color(look.focus), alpha = f)
+            drawRect(bg, size = box)
+            if (f > 0f) drawRect(Color(look.focus), size = box, alpha = f)
+            light().let { if (it > 0f) drawRect(Color.White, size = box, alpha = it) }
         }
         // the rim: a faint edge all round and a brighter one along the top (liquid glass has none: only the lens)
-        if (glass?.kind == tld.my.simpletv.GlassKind.LIQUID) return@drawBehind
+        if (liquid) return@drawBehind
         val hair = density
-        drawRoundRect(Color(0x12FFFFFF), topLeft = Offset(hair / 2, hair / 2), size = Size(size.width - hair, size.height - hair),
+        drawRoundRect(Color(0x12FFFFFF), topLeft = Offset(hair / 2, hair / 2), size = Size(box.width - hair, box.height - hair),
             cornerRadius = CornerRadius(r - hair / 2), style = Stroke(hair))
-        clipRect(bottom = r) {
+        clipRect(right = box.width, bottom = r) {
             drawRoundRect(Brush.verticalGradient(listOf(Color(0x47FFFFFF), Color(0x00FFFFFF)), startY = 0f, endY = r * 0.7f),
-                topLeft = Offset(hair / 2, hair / 2), size = Size(size.width - hair, size.height - hair),
+                topLeft = Offset(hair / 2, hair / 2), size = Size(box.width - hair, box.height - hair),
                 cornerRadius = CornerRadius(r - hair / 2), style = Stroke(hair))
         }
     }

@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 class Slide(
@@ -40,10 +39,15 @@ object Wallpapers {
     /** Every picture: the bundled ones ("asset:" + name), then the box's own folder (absolute paths), each A to Z. */
     fun list(context: Context): List<String> {
         val bundled = (context.assets.list(ASSET_DIR) ?: emptyArray()).filter { PICTURE.matches(it) }.sorted().map { "asset:$it" }
-        val own = folder(context)?.listFiles()?.filter { it.isFile && PICTURE.matches(it.name) && !it.name.startsWith(".") }
-            ?.sortedBy { it.name.lowercase() }?.map { it.absolutePath } ?: emptyList()
-        return bundled + own
+        return bundled + own(context).map { it.absolutePath }
     }
+
+    /** The user's own pictures in the launcher's folder, A to Z. */
+    fun own(context: Context): List<File> = folder(context)?.listFiles()?.filter { it.isFile && PICTURE.matches(it.name) && !it.name.startsWith(".") }
+        ?.sortedBy { it.name.lowercase() } ?: emptyList()
+
+    /** A picture's file as it is, for the phone's page. */
+    fun bytes(context: Context, id: String): ByteArray? = runCatching { open(context, id).use { it.readBytes() } }.getOrNull()
 
     /** A picture's bytes: a bundled one ("asset:name"), one of the box's library ("content:…"), or a file. */
     private fun open(context: Context, id: String): java.io.InputStream = when {
@@ -110,11 +114,8 @@ object Wallpapers {
         val px = IntArray(FROST_W * FROST_H)
         small.getPixels(px, 0, FROST_W, 0, 0, FROST_W, FROST_H)
         // as Simple LG launcher 2.2: a half-size copy (a quarter-size one stretched over the screen already blurred it about as much
-        // as the low steps did, so 10 % looked like 40 %), blurred by up to 14 px at full strength, growing as the square of the
-        // setting (the eye tells small blurs apart and not large ones, so on a straight line 60 % to 100 % looked alike)
-        val k = strength.coerceIn(0, 100) / 100f
-        val r = (14f * k * k * 0.9f).roundToInt()
-        if (r > 0) repeat(3) { boxBlur(px, FROST_W, FROST_H, r) }
+        // as the low steps did, so 10 % looked like 40 %), blurred by Blur.sigma (as Simple LG launcher 2.2.10)
+        Blur.apply(px, FROST_W, FROST_H, Blur.sigma(strength))
         val out = small.copy(Bitmap.Config.ARGB_8888, true)
         if (out !== small) small.recycle()
         out.setPixels(px, 0, FROST_W, 0, 0, FROST_W, FROST_H)
@@ -129,34 +130,8 @@ object Wallpapers {
     val SHADE_COLORS = intArrayOf(0x38000000, 0x14000000, 0x00000000, 0x80000000.toInt())
     val SHADE_STOPS = floatArrayOf(0f, 0.35f, 0.55f, 1f)
 
-    /** One box-blur pass, horizontal then vertical; the edges repeat the outermost pixels. */
-    private fun boxBlur(px: IntArray, w: Int, h: Int, r: Int) {
-        val tmp = IntArray(px.size)
-        val div = 2 * r + 1
-        for (y in 0 until h) {
-            var ra = 0; var rr = 0; var rg = 0; var rb = 0
-            for (i in -r..r) { val c = px[y * w + min(w - 1, max(0, i))]; ra += c ushr 24; rr += (c shr 16) and 255; rg += (c shr 8) and 255; rb += c and 255 }
-            for (x in 0 until w) {
-                tmp[y * w + x] = ((ra / div) shl 24) or ((rr / div) shl 16) or ((rg / div) shl 8) or (rb / div)
-                val out = px[y * w + max(0, x - r)]; val inn = px[y * w + min(w - 1, x + r + 1)]
-                ra += (inn ushr 24) - (out ushr 24); rr += ((inn shr 16) and 255) - ((out shr 16) and 255)
-                rg += ((inn shr 8) and 255) - ((out shr 8) and 255); rb += (inn and 255) - (out and 255)
-            }
-        }
-        for (x in 0 until w) {
-            var ra = 0; var rr = 0; var rg = 0; var rb = 0
-            for (i in -r..r) { val c = tmp[min(h - 1, max(0, i)) * w + x]; ra += c ushr 24; rr += (c shr 16) and 255; rg += (c shr 8) and 255; rb += c and 255 }
-            for (y in 0 until h) {
-                px[y * w + x] = ((ra / div) shl 24) or ((rr / div) shl 16) or ((rg / div) shl 8) or (rb / div)
-                val out = tmp[max(0, y - r) * w + x]; val inn = tmp[min(h - 1, y + r + 1) * w + x]
-                ra += (inn ushr 24) - (out ushr 24); rr += ((inn shr 16) and 255) - ((out shr 16) and 255)
-                rg += ((inn shr 8) and 255) - ((out shr 8) and 255); rb += (inn and 255) - (out and 255)
-            }
-        }
-    }
-
     /** Brightness grid: the picture drawn at 64 x 36, the mean of each 4 x 4 block. */
-    private fun brightnessMap(screen: Bitmap): FloatArray {
+    fun brightnessMap(screen: Bitmap): FloatArray {
         val small = Bitmap.createScaledBitmap(screen, 64, 36, true)
         val px = IntArray(64 * 36)
         small.getPixels(px, 0, 64, 0, 0, 64, 36)

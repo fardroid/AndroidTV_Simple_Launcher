@@ -16,34 +16,56 @@ import androidx.compose.runtime.setValue
 import java.util.Locale
 
 /** `native`: the language's name in itself (so it can be found whatever the screen shows); `tag`: the BCP 47 tag for the
- *  resources, the dates and the weather service's place search. */
-enum class Language(val native: String, val tag: String) {
+ *  resources, the dates and the weather service's place search; `code`: what the news and Wikiquote call it. In the alphabetical
+ *  order of their own names, then the Greek, Cyrillic and other scripts. */
+enum class Language(val native: String, val tag: String, val code: String = tag.substringBefore('-')) {
+    AZ("Azərbaycanca", "az"),
+    ID("Bahasa Indonesia", "id"),
+    CA("Català", "ca"),
+    CS("Čeština", "cs"),
+    DA("Dansk", "da"),
+    DE("Deutsch", "de"),
+    ET("Eesti", "et"),
     EN("English", "en"),
-    RU("Русский", "ru"),
     ES("Español", "es"),
     FR("Français", "fr"),
-    DE("Deutsch", "de"),
+    HR("Hrvatski", "hr"),
     IT("Italiano", "it"),
+    LV("Latviešu", "lv"),
+    LT("Lietuvių", "lt"),
+    HU("Magyar", "hu"),
+    NL("Nederlands", "nl"),
+    NO("Norsk", "nb", "no"),
+    PL("Polski", "pl"),
     PT("Português", "pt"),
+    RO("Română", "ro"),
+    SK("Slovenčina", "sk"),
+    SL("Slovenščina", "sl"),
+    SR("Srpski", "sr-Latn"),
+    FI("Suomi", "fi"),
+    SV("Svenska", "sv"),
+    VI("Tiếng Việt", "vi"),
     TR("Türkçe", "tr"),
+    EL("Ελληνικά", "el"),
+    BE("Беларуская", "be"),
+    BG("Български", "bg"),
+    RU("Русский", "ru"),
     UK("Українська", "uk"),
-    ZH("简体中文", "zh-CN"),
-    JA("日本語", "ja"),
     KO("한국어", "ko"),
-    PL("Polski", "pl");
+    JA("日本語", "ja"),
+    ZH("简体中文", "zh-CN");
 
     val locale: Locale get() = Locale.forLanguageTag(tag)
-    val code get() = tag.substringBefore('-')
 
     companion object {
-        /** The launcher's language for a language code such as "pt" or "zh" (English when it has none). */
-        fun of(code: String): Language = entries.firstOrNull { it.code == code.lowercase() } ?: EN
+        /** The launcher's language for a language code such as "pt" or "zh" (English when it has none). Java writes Indonesian "in". */
+        fun of(code: String): Language = when (val c = code.lowercase()) { "nb", "nn" -> NO; "in" -> ID; else -> entries.firstOrNull { it.code == c } ?: EN }
     }
 }
 
 /** AUTO, or one of the languages (the same names as Language, so a saved choice reads back). */
 enum class LangSetting {
-    AUTO, EN, RU, ES, FR, DE, IT, PT, TR, UK, ZH, JA, KO, PL;
+    AUTO, AZ, ID, CA, CS, DA, DE, ET, EN, ES, FR, HR, IT, LV, LT, HU, NL, NO, PL, PT, RO, SK, SL, SR, FI, SV, VI, TR, EL, BE, BG, RU, UK, KO, JA, ZH;
     val language: Language? get() = if (this == AUTO) null else Language.valueOf(name)
 }
 
@@ -99,3 +121,6 @@ fun plural(@PluralsRes id: Int, n: Int): String {
     Lang.current
     return Lang.texts?.plural(id, n) ?: n.toString()
 }
+
+/** A heading in capitals, by the language's own rules (Turkish İ, Greek without accents). */
+fun upper(s: String): String = s.uppercase(Lang.current.locale)

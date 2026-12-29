@@ -16,7 +16,10 @@ object XmlTexts : TextSource {
     private val stringNames by lazy { names(R.string::class.java) }
     private val pluralNames by lazy { names(R.plurals::class.java) }
 
-    private fun dir(l: Language) = if (l == Language.EN) "values" else "values-${l.code}"
+    /** as Android names the folders: Norwegian Bokmål is "nb", Indonesian "in", Serbian in Latin letters by its script */
+    fun dir(l: Language) = when (l) { Language.EN -> "values"; Language.NO -> "values-nb"; Language.ID -> "values-in"; Language.SR -> "values-b+sr+Latn"; else -> "values-${l.code}" }
+
+    fun strings(dir: String): Map<String, String> = values(dir).strings
 
     private fun values(dir: String) = files.getOrPut(dir) {
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/res/$dir/strings.xml"))
@@ -53,9 +56,15 @@ object XmlTexts : TextSource {
     private fun quantity(l: Language, n: Int): String {
         val a = n % 100; val b = n % 10
         return when (l) {
-            Language.ZH, Language.JA, Language.KO -> "other"
-            Language.RU, Language.UK -> if (b == 1 && a != 11) "one" else if (b in 2..4 && a !in 12..14) "few" else "many"
+            Language.ZH, Language.JA, Language.KO, Language.VI, Language.ID -> "other"
+            Language.RU, Language.UK, Language.BE -> if (b == 1 && a != 11) "one" else if (b in 2..4 && a !in 12..14) "few" else "many"
             Language.PL -> if (n == 1) "one" else if (b in 2..4 && a !in 12..14) "few" else "many"
+            Language.HR, Language.SR -> if (b == 1 && a != 11) "one" else if (b in 2..4 && a !in 12..14) "few" else "other"
+            Language.LT -> if (b == 1 && a !in 11..19) "one" else if (b in 2..9 && a !in 11..19) "few" else "other"
+            Language.LV -> if (b == 0 || a in 11..19) "zero" else if (b == 1) "one" else "other"
+            Language.CS, Language.SK -> if (n == 1) "one" else if (n in 2..4) "few" else "other"
+            Language.SL -> if (a == 1) "one" else if (a == 2) "two" else if (a == 3 || a == 4) "few" else "other"
+            Language.RO -> if (n == 1) "one" else if (n == 0 || a in 1..19) "few" else "other"
             Language.FR -> if (n < 2) "one" else "other"
             else -> if (n == 1) "one" else "other"
         }

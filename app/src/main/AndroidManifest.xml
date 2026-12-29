@@ -21,6 +21,12 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- a browser for the web pages on the row, to tell when the box has none -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
         <!-- the home screens, to tell whether the launcher is the box's Home or the stock one still is -->
         <intent>
             <action android:name="android.intent.action.MAIN" />

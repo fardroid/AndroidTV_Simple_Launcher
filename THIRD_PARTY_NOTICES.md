@@ -19,7 +19,15 @@ texts are in `app/src/main/assets/licenses` and go into the app.
 ## Libraries
 
 Compiled into the app from Maven, not kept in this repository: AndroidX (Jetpack Compose, Activity, Core, Lifecycle)
-Kotlin coroutines and [ZXing](https://github.com/zxing/zxing) core (the QR code of a headline), all under the Apache License 2.0.
+Kotlin coroutines and [ZXing](https://github.com/zxing/zxing) core (the QR codes), all under the Apache License 2.0.
+
+## The first wallpaper
+
+`app/src/main/assets/first-wallpaper.jpg`, the picture a new installation starts with, is
+[Dusk in Val Sinestra](https://commons.wikimedia.org/wiki/File:Val_Sinestra._11-10-2024._%28d.j.b.%29_03.jpg) by Dominicus Johannes
+Bergsma, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), scaled and cropped to 1920×1080 and sharpened a little; this
+copy stays under the same licence. The other photos of the collection are not in this repository or in the app; they are listed with
+their authors and licences in [Simple LG launcher's notices](https://github.com/fardroid/Simple-LG-launcher/blob/main/THIRD_PARTY_NOTICES.md).
 
 ## Services
 

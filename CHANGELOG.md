@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.4.0
+
+**Your widgets where you want them, glass icons, and set-up from a phone.** In step with
+[Simple LG launcher](https://github.com/fardroid/Simple-LG-launcher) 2.8.1.
+
+- **Arrange the widgets with the remote**, right on the home screen. Hold OK on a widget and it is in your hand: the arrows move it, OK
+  changes to its size, OK again puts it down, Back undoes. The widgets line up on one grid, make way for each other and glide to
+  their places; the clock's digits fit its card. Settings → Widgets has the same, and *Arrange them automatically* goes back.
+- **A background under the app row** (Settings → Appearance → *Row background*), in the widgets' look, as long as the row and
+  scrolling with it.
+- **Icon style**: the icons as they are, or only their logos in one colour, on dark, light or glass tiles, or in the theme's colour. The
+  glass is the widgets' own.
+- **Card background: Off**: the words right on the wallpaper, with a soft shadow.
+- **Set up from a phone** (Settings → Home screen). Scan the code on the TV, and the phone's browser opens a page that looks like the
+  TV's Settings: calendar links, news feeds, the city, wallpapers, your own photos, the order, names and icons of the apps, a copy
+  of the settings. No app to install.
+- **Websites as tiles**, with their own icons, added from the phone.
+- **The box's settings are a tile like any other**: move it, or hide it.
+- **Weather: Brief, Usual or Full** (Settings → Widgets → *Detail*).
+- **22 more languages, 35 in all**, chosen from a list with the box's language and those of its country first. News from the
+  Estonian, Finnish and Catalan editions, quotes of the day in the new languages, and 62 more cities in the weather's list.
+- **Clearer liquid glass**: colours part along the edge of the glass, and every step of *Frost* shows.
+- **Dialogs and banners are glass** made of what is under them, and open, close and take turns smoothly.
+- **Opening an app and coming back are animated**: the pressed tile comes forward while the app is already opening.
+- **What is new, before an update**: the list shows in Settings and in the question before the update.
+- **Navigation sound** (Settings → Home screen, off by default): a soft click when the selection moves.
+- **A new installation starts with the mountains** of the wallpaper collection, liquid glass and neutral cards. An installation you
+  already have keeps its look.
+- **Screen saver** pictures come in random order; on a key the wallpaper settles first, then the widgets fade in.
+- Shuffle shows every picture once before any comes again. Wallpaper downloads go on by themselves when the internet is back.
+- Events from Outlook calendars are at the right hour, and a long "All day" keeps clear of the event's name.
+
 ## 1.3.1
 
 In step with [Simple LG launcher](https://github.com/fardroid/Simple-LG-launcher) 2.2.7.

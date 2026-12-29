@@ -24,6 +24,25 @@ object Collection {
     const val FEED = "https://raw.githubusercontent.com/fardroid/Simple-LG-launcher/main/repo/wallpapers.json"
     const val PREFIX = "collection:"
     val GROUPS = listOf("mountains", "nature", "space", "abstract")
+
+    /** The wallpaper of a new installation: the collection's mountains; the first of them comes in the package. */
+    val FIRST = listOf(
+        "mfc774a30", "m246aac5f", "m2a8ce012", "mdb7ce702", "m8650a136", "mfc3b2b10", "m7b082403", "ma089c85f",
+        "m75ac97fb", "m916f9bfd", "m4f0fe3ef", "m6d75c6c7", "medd01559", "m06b99a1d", "m06c9deb4", "m0aaf7f13",
+        "m52baa9f9", "m7591f993", "mcdc7f412", "m527a9dca", "maec6cba2", "ma0a02cb2", "m99c9693d", "m926f1975",
+        "me7f6c0d4", "m9e62c262", "m31e582a0", "me303016c", "mfa500ec3",
+    ).map { PREFIX + it }
+
+    /** Puts the packed photo where a downloaded one would be. */
+    fun placeFirst(context: Context) = runCatching {
+        val to = file(context, idOf(FIRST[0]))
+        to.parentFile?.mkdirs()
+        context.assets.open("first-wallpaper.jpg").use { i -> to.outputStream().use { i.copyTo(it) } }
+    }.isSuccess
+
+    /** How long to wait after so many failures in a row: 1, 2, 4, 8, then 10 minutes. */
+    fun retryMs(failures: Int) = minOf(10L, 1L shl (failures - 1).coerceIn(0, 4)) * 60_000L
+
     private val ID = Regex("^[a-z0-9_-]{1,40}$")
 
     fun groupName(group: String) = when (group) {
@@ -60,7 +79,7 @@ object Collection {
     fun onBox(context: Context, pick: String): File? = file(context, idOf(pick)).takeIf { it.isFile }
 
     /** Downloads `url` into `to`, checked against its size and SHA-256 (blocking). False when it could not, or came damaged. */
-    fun fetch(url: String, size: Long, sha256: String, to: File): Boolean {
+    fun fetch(url: String, size: Long, sha256: String, to: File, progress: (Float) -> Unit = {}): Boolean {
         to.parentFile?.mkdirs()
         val part = File(to.path + ".part")
         val c = URL(url).openConnection() as HttpURLConnection
@@ -77,6 +96,7 @@ object Collection {
                     done += n
                     if (size > 0 && done > size) return false
                     digest.update(buffer, 0, n); out.write(buffer, 0, n)
+                    if (size > 0) progress(done.toFloat() / size)
                 }
             } }
             if (digest.digest().joinToString("") { "%02x".format(it) } != sha256) return false
@@ -106,12 +126,30 @@ class CollectionStore(private val context: Context, private val scope: kotlinx.c
     /** the photos still to come (their picks), in order */
     private val queue = ArrayDeque<String>()
     private var running = false
+    private var failures = 0
+    private var again: kotlinx.coroutines.Job? = null
+    /** the photo coming down now (its pick), and how far it has come (0-1); for the phone's page */
+    @Volatile var active: String? = null
+        private set
+    @Volatile var fraction = 0f
+        private set
+    /** the ones that did not come at the last try */
+    private val failed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun waiting(pick: String) = synchronized(queue) { pick in queue }
+    fun didFail(pick: String) = pick in failed
+    /** the list was asked for and has not come (yet) */
+    @Volatile var listing = false
+        private set
     /** a photo came (its pick): the slideshow takes it in */
     var onArrived: (String) -> Unit = {}
 
     /** Reads the list (blocking: Dispatchers.IO); kept for the launcher's life once read. */
     fun list(): List<CollectionPhoto> {
-        if (photos.isEmpty()) runCatching { photos = Collection.parse(Net.fetchText(Collection.FEED, 15_000, 1 shl 20)) }
+        if (photos.isEmpty()) {
+            listing = true
+            runCatching { photos = Collection.parse(Net.fetchText(Collection.FEED, 15_000, 1 shl 20)) }
+            listing = false
+        }
         return photos
     }
 
@@ -120,30 +158,45 @@ class CollectionStore(private val context: Context, private val scope: kotlinx.c
     /** The ticked photos not yet on the box. */
     fun missing(picks: List<String>) = picks.count { Collection.isPhoto(it) && Collection.onBox(context, it) == null }
 
-    /** The ticked photos are made to come (the ones not on the box yet), and the ones no longer ticked are deleted. */
-    fun want(picks: List<String>) {
+    private var wanted: List<String> = emptyList()
+
+    /** The ticked photos are made to come (the ones not on the box yet), and the ones no longer ticked are deleted (`prune`). What
+     *  could not be downloaded is tried again by itself. */
+    fun want(picks: List<String>, prune: Boolean = true) {
+        this.wanted = picks
         val wanted = picks.filter { Collection.isPhoto(it) }
         val keep = wanted.map { Collection.idOf(it) + ".jpg" }.toSet()
-        Collection.dir(context).listFiles()?.forEach { if (it.name !in keep) it.delete() }
+        if (prune) Collection.dir(context).listFiles()?.forEach { if (it.name !in keep) it.delete() }
         synchronized(queue) {
             queue.clear()
-            queue.addAll(wanted.filter { Collection.onBox(context, it) == null })
+            queue.addAll(wanted.filter { Collection.onBox(context, it) == null && it != active })
         }
         pump()
     }
 
     private fun pump() {
         if (running) return
+        again?.cancel()
         running = true
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             if (synchronized(queue) { queue.isNotEmpty() }) list()
+            var missed = false
             while (true) {
                 val pick = synchronized(queue) { queue.removeFirstOrNull() } ?: break
-                val p = photo(pick) ?: continue
-                val ok = Collection.fetch(p.url, p.size, p.sha256, Collection.file(context, p.id))
-                if (ok) kotlinx.coroutines.withContext(androidx.compose.ui.platform.AndroidUiDispatcher.Main) { onArrived(pick) }
+                active = pick; fraction = 0f
+                val p = photo(pick)
+                val ok = p != null && Collection.fetch(p.url, p.size, p.sha256, Collection.file(context, p.id)) { fraction = it }
+                active = null
+                if (ok) { failed.remove(pick); failures = 0; kotlinx.coroutines.withContext(androidx.compose.ui.platform.AndroidUiDispatcher.Main) { onArrived(pick) } }
+                // not in the list (any more): there is nothing to try again for
+                else if (p != null || photos.isEmpty()) { failed.add(pick); missed = true }
             }
             running = false
+            if (synchronized(queue) { queue.isNotEmpty() }) pump()
+            else if (missed) {
+                failures++
+                again = scope.launch { kotlinx.coroutines.delay(Collection.retryMs(failures)); want(wanted, prune = false) }
+            }
         }
     }
 }

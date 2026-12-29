@@ -50,8 +50,10 @@ object Feeds {
         "CO" to ("Colombia" to listOf(e("es", "es-419", "CO:es-419"))),
         "CZ" to ("Czechia" to listOf(e("cs", "cs", "CZ:cs"))),
         "DE" to ("Germany" to listOf(e("de", "de", "DE:de"))),
+        "EE" to ("Estonia" to listOf(e("et", "et-EE", "EE:et"))),
         "EG" to ("Egypt" to listOf(e("ar", "ar", "EG:ar"))),
-        "ES" to ("Spain" to listOf(e("es", "es", "ES:es"))),
+        "ES" to ("Spain" to listOf(e("es", "es", "ES:es"), e("ca", "ca-ES", "ES:ca"))),
+        "FI" to ("Finland" to listOf(e("fi", "fi-FI", "FI:fi"))),
         "FR" to ("France" to listOf(e("fr", "fr", "FR:fr"))),
         "GB" to ("United Kingdom" to listOf(e("en", "en-GB", "GB:en"))),
         "GR" to ("Greece" to listOf(e("el", "el", "GR:el"))),
@@ -100,7 +102,12 @@ object Feeds {
     private val HOME_COUNTRY = mapOf(
         "en" to "US", "ru" to "RU", "es" to "ES", "fr" to "FR", "de" to "DE", "it" to "IT", "pt" to "PT",
         "tr" to "TR", "uk" to "UA", "zh" to "CN", "ja" to "JP", "ko" to "KR", "pl" to "PL",
+        "lt" to "LT", "lv" to "LV", "cs" to "CZ", "sk" to "SK", "sl" to "SI", "sr" to "RS", "hu" to "HU", "ro" to "RO", "nl" to "NL", "sv" to "SE",
+        "no" to "NO", "bg" to "BG", "el" to "GR", "vi" to "VN", "id" to "ID", "ca" to "ES", "et" to "EE", "fi" to "FI",      // the others have no edition: English news
     )
+
+    /** The two-letter region of a language tag ("ru-RU" → RU), "" when it has none. */
+    fun regionOf(tag: String) = Regex("[-_]([A-Za-z]{2})\\b").find(tag)?.groupValues?.get(1)?.uppercase().orEmpty()
 
     /** The region of a language tag ("pt-BR" → BR) when Google News has it, else "". */
     fun countryOfTag(tag: String): String {
@@ -144,6 +151,18 @@ object Feeds {
     fun validUrl(url: String) = Regex("^https?://[^\\s'\"`<>\\\\]+$", RegexOption.IGNORE_CASE).matches(url) && url.length <= 600
 
     const val MAX_FEEDS = 8
+
+    /** The address of the feed a web page names for itself (<link rel="alternate" type="application/rss+xml">); null: none. */
+    fun feedOfPage(html: String, page: String): String? {
+        for (m in Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html.take(512 * 1024))) {
+            val tag = m.value
+            if (!Regex("application/(rss|atom)\\+xml", RegexOption.IGNORE_CASE).containsMatchIn(tag)) continue
+            val href = Regex("\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() } ?: continue
+            val url = runCatching { java.net.URI(page).let { if (it.path.isNullOrEmpty()) it.resolve("/") else it }.resolve(HtmlText.decodeEntities(href.trim())).toString() }.getOrNull() ?: continue
+            if (validUrl(url)) return url
+        }
+        return null
+    }
 
     // ----- parsing -----
 

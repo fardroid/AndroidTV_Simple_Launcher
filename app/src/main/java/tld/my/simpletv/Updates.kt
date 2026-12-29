@@ -8,10 +8,13 @@ package tld.my.simpletv
 import org.json.JSONObject
 
 /** `apk`, `apkSize` and `sha256`: the release's APK, when it has one with a checksum (GitHub gives "sha256:…" for each file). */
-data class UpdateInfo(val version: String, val url: String, val notes: String, val apk: String = "", val apkSize: Long = 0, val sha256: String = "")
+data class UpdateInfo(val version: String, val url: String, val notes: String, val apk: String = "", val apkSize: Long = 0, val sha256: String = "",
+    /** repo/whatsnew.json as it was read ("" when it could not be) */
+    val news: String = "")
 
 object Updates {
     const val LATEST = "https://api.github.com/repos/fardroid/AndroidTV_Simple_Launcher/releases/latest"
+    const val NEWS = "https://raw.githubusercontent.com/fardroid/AndroidTV_Simple_Launcher/main/repo/whatsnew.json"
     const val DAY_MS = 24 * 3_600_000L
 
     /** The release out of GitHub's answer (the tag "v1.2.0" is version 1.2.0); null when it is not one. */
@@ -57,13 +60,23 @@ object Updates {
         return false
     }
 
+    /** What the versions after `from` up to `to` bring, the newest first, in `lang` (English where it has none): {"1.4.0": {"en": […], "ru": […]}}. */
+    fun whatsNew(news: String, from: String, to: String, lang: String): List<String> = runCatching {
+        val o = JSONObject(news)
+        o.keys().asSequence().filter { newer(it, from) && !newer(it, to) }.sortedWith { a, b -> if (newer(a, b)) -1 else if (newer(b, a)) 1 else 0 }.flatMap { v ->
+            val e = o.optJSONObject(v)
+            val a = e?.optJSONArray(lang) ?: e?.optJSONArray("en")
+            (0 until (a?.length() ?: 0)).map { a!!.optString(it) }
+        }.filter { it.isNotEmpty() }.toList()
+    }.getOrDefault(emptyList())
+
     fun toJson(u: UpdateInfo?, at: Long): String = JSONObject().put("at", at).apply {
-        if (u != null) put("version", u.version).put("url", u.url).put("notes", u.notes).put("apk", u.apk).put("apkSize", u.apkSize).put("sha256", u.sha256)
+        if (u != null) put("version", u.version).put("url", u.url).put("notes", u.notes).put("apk", u.apk).put("apkSize", u.apkSize).put("sha256", u.sha256).put("news", u.news)
     }.toString()
 
     /** The saved result: when it was asked, and the release (null: none, or not newer than the running version). */
     fun fromJson(s: String?): Pair<Long, UpdateInfo?>? = if (s == null) null else runCatching {
         val o = JSONObject(s)
-        o.getLong("at") to if (o.has("version")) UpdateInfo(o.getString("version"), o.getString("url"), o.optString("notes"), o.optString("apk"), o.optLong("apkSize"), o.optString("sha256")) else null
+        o.getLong("at") to if (o.has("version")) UpdateInfo(o.getString("version"), o.getString("url"), o.optString("notes"), o.optString("apk"), o.optLong("apkSize"), o.optString("sha256"), o.optString("news")) else null
     }.getOrNull()
 }

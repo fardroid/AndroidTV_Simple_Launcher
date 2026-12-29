@@ -8,14 +8,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class PlateMode {
-    AUTO, LIGHT, DARK, NEUTRAL;
-    val label get() = when (this) { AUTO -> str(R.string.auto); LIGHT -> str(R.string.plates_light); DARK -> str(R.string.dark); NEUTRAL -> str(R.string.plates_neutral) }
+    /** NONE: no plate, the text right on the picture */
+    NONE, AUTO, LIGHT, NEUTRAL, DARK;
+    val label get() = when (this) { NONE -> str(R.string.off); AUTO -> str(R.string.auto); LIGHT -> str(R.string.plates_light); DARK -> str(R.string.dark); NEUTRAL -> str(R.string.plates_neutral) }
 }
 
 enum class GlassKind {
     FROST, LIQUID;
     val label get() = when (this) { FROST -> str(R.string.glass_frosted); LIQUID -> str(R.string.glass_liquid) }
 }
+
+/** Settings → Appearance → Icon style: the icons as they are, or their logos alone in one colour (Mono.kt) on tiles all the same. */
+enum class IconStyle {
+    ORIGINAL, DARK, LIGHT, ACCENT, GLASS;
+    val label get() = when (this) {
+        ORIGINAL -> str(R.string.icons_as_they_are); DARK -> str(R.string.icons_dark); LIGHT -> str(R.string.icons_light)
+        ACCENT -> str(R.string.icons_accent); GLASS -> str(R.string.glass)
+    }
+}
+
+/** A web page as a tile, added from the phone (Phone.kt): it opens in the box's browser. `id`: "link:" and a short code, its key. */
+data class WebLink(val id: String, val url: String, val title: String)
 
 enum class DimMode {
     OFF, NIGHT, ALWAYS;
@@ -49,6 +62,19 @@ data class Config(
     /** how frosted the glass is: % of its full blur (Wallpapers.frost); 0: clear glass */
     val frost: Int = 100,
     val shadows: Boolean = true,
+    /** a plate under the row of apps, as the cards' */
+    val rowPlate: Boolean = true,
+    val iconStyle: IconStyle = IconStyle.ORIGINAL,
+    /** the tiles that keep their own icon in any style, by their keys */
+    val plainIcons: Set<String> = emptySet(),
+    /** a tile's own name and its own icon (a file of the launcher's own-icons folder), by its key; set from the phone */
+    val names: Map<String, String> = emptyMap(),
+    val icons: Map<String, String> = emptyMap(),
+    val links: List<WebLink> = emptyList(),
+    /** a soft click when the arrows move the selection (Sound.kt) */
+    val navSound: Boolean = false,
+    /** the widgets placed by hand (Arrange.kt) */
+    val layout: LayoutConfig = LayoutConfig(),
     /** OLED care: the clock, the cards and the apps move a few pixels once a minute (Plates.shiftAt) */
     val pixelShift: Boolean = true,
     val clock24: Boolean = true,
@@ -61,8 +87,10 @@ data class Config(
     val showDate: Boolean = true,
     val dateSize: Int = 100,
     val weatherOn: Boolean = true,
-    val city: City? = Weather.PRESET_CITIES[0],
+    val city: City? = Cities.first(),
     val fahrenheit: Boolean = false,
+    /** what the weather card shows: 0 now, 1 and the days, 2 and the hours */
+    val weatherDetail: Int = 2,
     val calendarOn: Boolean = true,
     /** iCal addresses; they stay on the box (never in the repository) */
     val calendars: List<String> = emptyList(),
@@ -95,9 +123,13 @@ data class Config(
         put("iconScale", iconScale); put("showLabels", showLabels); put("labelsSelectedOnly", labelsSelectedOnly); put("tileShape", tileShape.name)
         put("sideMargin", sideMargin); put("bottomMargin", bottomMargin); put("cardSize", cardSize)
         put("plates", plates.name); put("glass", glass); put("glassKind", glassKind.name); put("frost", frost); put("shadows", shadows); put("pixelShift", pixelShift)
+        put("rowPlate", rowPlate); put("iconStyle", iconStyle.name); put("plainIcons", JSONArray(plainIcons.toList())); put("names", JSONObject(names)); put("icons", JSONObject(icons))
+        put("links", JSONArray(links.map { JSONObject().put("id", it.id).put("url", it.url).put("title", it.title) })); put("navSound", navSound)
+        put("layout", JSONObject().put("custom", layout.custom).put("areaY", layout.areaY).put("areaH", layout.areaH)
+            .put("cards", JSONObject().apply { layout.cards.forEach { (id, r) -> put(id.name.lowercase(), JSONArray(listOf(r.x, r.y, r.w, r.h))) } }))
         put("clock24", clock24); put("clockSize", clockSize); put("clockFont", clockFont); put("clockWeight", clockWeight); put("theme", theme)
         put("showDate", showDate); put("dateSize", dateSize)
-        put("weatherOn", weatherOn); put("fahrenheit", fahrenheit)
+        put("weatherOn", weatherOn); put("fahrenheit", fahrenheit); put("weatherDetail", weatherDetail)
         city?.let { put("city", JSONObject().put("name", it.name).put("lat", it.lat).put("lon", it.lon).put("detail", it.detail)) }
         put("calendarOn", calendarOn); put("calendars", JSONArray(calendars))
         put("newsOn", newsOn); put("newsGoogle", newsGoogle); put("newsCountry", newsCountry); put("newsFeeds", JSONArray(newsFeeds))
@@ -111,6 +143,41 @@ data class Config(
         val SAVER_MINUTES = listOf(0, 2, 5, 10, 15, 30, 60)
         /** the ids of ui/Fonts.kt (kept here so the settings can be read without the UI) */
         val FONT_IDS = listOf("inter", "tv", "poppins", "oswald", "mono", "serif")
+
+        const val MAX_CALENDARS = 8
+        const val MAX_LINKS = 40
+
+        /** The settings of a launcher whose settings were never changed: liquid glass, neutral cards and 20 % frost. Settings read from
+         *  a text keep the old defaults for what they lack, so an update changes nothing for someone who changed anything. */
+        fun fresh() = Config(glassKind = GlassKind.LIQUID, plates = PlateMode.NEUTRAL, frost = 20)
+
+        private val LINK_ID = Regex("^link:[a-z0-9]{6,16}$")
+        private val ICON_FILE = Regex("^[0-9a-f]{16}\\.png$")
+        fun validIconFile(name: String) = ICON_FILE.matches(name)
+
+        /** A name typed for a tile: no control characters, trimmed, 40 characters at most. */
+        fun tidyName(raw: String): String {
+            val s = raw.filter { it >= ' ' && it != '\u007f' }.trim()
+            return s.substring(0, s.offsetByCodePoints(0, minOf(40, s.codePointCount(0, s.length)))).trim()
+        }
+
+        private fun texts(o: JSONObject?): Map<String, String> = o?.keys()?.asSequence()?.mapNotNull { k -> (o.opt(k) as? String)?.let { k to it } }?.filter { it.first.length in 1..200 }?.toMap() ?: emptyMap()
+
+        private fun links(a: JSONArray?): List<WebLink> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
+            val l = a.optJSONObject(i) ?: return@mapNotNull null
+            WebLink(l.optString("id"), l.optString("url"), tidyName(l.optString("title"))).takeIf { LINK_ID.matches(it.id) && Feeds.validUrl(it.url) && it.title.isNotEmpty() }
+        }.distinctBy { it.id }.take(MAX_LINKS)
+
+        /** The widgets placed by hand: only whole, sane rectangles on the screen. */
+        private fun layout(o: JSONObject?): LayoutConfig {
+            val cards = o?.optJSONObject("cards") ?: return LayoutConfig()
+            val placed = Plates.CardId.entries.mapNotNull { id ->
+                val r = cards.optJSONArray(id.name.lowercase())?.takeIf { it.length() == 4 } ?: return@mapNotNull null
+                val (x, y, w, h) = (0..3).map { r.optInt(it, -1) }
+                if (w < 100 || h < 100 || x < 0 || y < 0 || x + w > Plates.SCREEN_W || y + h > Plates.SCREEN_H) null else id to Rect(x, y, w, h)
+            }.toMap()
+            return LayoutConfig(o.optBoolean("custom") && placed.isNotEmpty(), o.optInt("areaY", 48).coerceIn(0, 1080), o.optInt("areaH", 0).coerceIn(0, 1080), placed)
+        }
 
         fun fromJson(s: String?): Config {
             val d = Config()
@@ -135,6 +202,14 @@ data class Config(
                     frost = o.optInt("frost", d.frost).coerceIn(0, 100),
                     shadows = o.optBoolean("shadows", d.shadows),
                     pixelShift = o.optBoolean("pixelShift", d.pixelShift),
+                    rowPlate = o.optBoolean("rowPlate", d.rowPlate),
+                    iconStyle = runCatching { IconStyle.valueOf(o.getString("iconStyle")) }.getOrDefault(d.iconStyle),
+                    plainIcons = strings("plainIcons")?.toSet() ?: d.plainIcons,
+                    names = texts(o.optJSONObject("names")).mapValues { tidyName(it.value) }.filterValues { it.isNotEmpty() },
+                    icons = texts(o.optJSONObject("icons")).filterValues { validIconFile(it) },
+                    links = links(o.optJSONArray("links")),
+                    navSound = o.optBoolean("navSound", d.navSound),
+                    layout = layout(o.optJSONObject("layout")),
                     clock24 = o.optBoolean("clock24", d.clock24),
                     clockSize = o.optInt("clockSize", d.clockSize).coerceIn(80, 220),
                     clockFont = o.optString("clockFont", d.clockFont).let { f -> if (f in FONT_IDS) f else d.clockFont },
@@ -145,6 +220,7 @@ data class Config(
                     weatherOn = o.optBoolean("weatherOn", d.weatherOn),
                     city = if (o.has("city")) o.getJSONObject("city").let { c -> City(c.getString("name"), c.getDouble("lat"), c.getDouble("lon"), c.optString("detail")) } else null,
                     fahrenheit = o.optBoolean("fahrenheit", d.fahrenheit),
+                    weatherDetail = o.optInt("weatherDetail", d.weatherDetail).coerceIn(0, 2),
                     calendarOn = o.optBoolean("calendarOn", d.calendarOn),
                     calendars = strings("calendars")?.filter { Cal.validUrl(it) } ?: d.calendars,
                     newsGoogle = o.optBoolean("newsGoogle", d.newsGoogle),
@@ -170,7 +246,10 @@ data class Config(
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
-    fun loadConfig(): Config = Config.fromJson(prefs.getString("config", null))
+    /** never started before: nothing of it kept yet */
+    val firstStart = prefs.all.isEmpty()
+
+    fun loadConfig(): Config = prefs.getString("config", null)?.let { Config.fromJson(it) } ?: Config.fresh()
     fun saveConfig(c: Config) = prefs.edit().putString("config", c.toJson()).apply()
 
     fun loadWeather(): WeatherData? = Weather.fromJson(prefs.getString("weather", null))
@@ -204,4 +283,22 @@ class Store(context: Context) {
     var wallpaperIndex: Int
         get() = prefs.getInt("wallpaperIndex", 0)
         set(v) = prefs.edit().putInt("wallpaperIndex", v).apply()
+}
+
+/** The look, the margins and the widgets back to how they were at first (apps, wallpaper, weather and calendars stay). */
+fun resetLook(c: Config): Config {
+    val d = Config.fresh()
+    return c.copy(
+        iconScale = d.iconScale, showLabels = d.showLabels, labelsSelectedOnly = d.labelsSelectedOnly, tileShape = d.tileShape, iconStyle = d.iconStyle, sideMargin = d.sideMargin, bottomMargin = d.bottomMargin,
+        cardSize = d.cardSize, plates = d.plates, glass = d.glass, glassKind = d.glassKind, frost = d.frost, shadows = d.shadows, rowPlate = d.rowPlate,
+        clock24 = d.clock24, clockSize = d.clockSize, clockFont = d.clockFont, clockWeight = d.clockWeight,
+        showDate = d.showDate, dateSize = d.dateSize,
+    )
+}
+
+/** "30 seconds", "5 minutes", "1 hour" */
+fun intervalText(sec: Int) = when {
+    sec < 60 -> plural(R.plurals.seconds, sec)
+    sec < 3600 -> plural(R.plurals.minutes, sec / 60)
+    else -> plural(R.plurals.hours, sec / 3600)
 }

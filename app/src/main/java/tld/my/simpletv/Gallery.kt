@@ -60,7 +60,7 @@ object Gallery {
             GalleryFolder(Collection.PREFIX + g, Collection.groupName(g), photos).takeIf { photos.isNotEmpty() }
         }
         return listOfNotNull(GalleryFolder(BUILTIN, str(R.string.built_in), built).takeIf { built.isNotEmpty() }) + groups +
-            listOfNotNull(GalleryFolder(OWN, str(R.string.your_own_pictures), own).takeIf { own.isNotEmpty() }) + deviceFolders(context)
+            listOfNotNull(GalleryFolder(OWN, str(R.string.p_your_photos), own).takeIf { own.isNotEmpty() }) + deviceFolders(context)
     }
 
     /** the collection's photos, for the previews (set by the launcher once the list is read) */

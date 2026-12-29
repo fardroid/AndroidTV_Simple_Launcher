@@ -85,6 +85,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tld.my.simpletv.Apps
+import tld.my.simpletv.Cities
+import tld.my.simpletv.IconStyle
+import tld.my.simpletv.intervalText
+import tld.my.simpletv.resetLook
+import tld.my.simpletv.upper
 import tld.my.simpletv.BuildConfigInfo
 import tld.my.simpletv.Cal
 import tld.my.simpletv.City
@@ -139,7 +144,9 @@ private sealed interface Item {
 private data class Toggle(override val label: String, override val description: String, override val group: String, val on: Boolean, val set: (Boolean) -> Unit) : Item
 /** a choice among values: ← → step and stop at the ends, OK steps on and wraps round */
 private data class Step(override val label: String, override val description: String, override val group: String, val texts: List<String>, val index: Int, val pick: (Int) -> Unit) : Item
-private data class Action(override val label: String, override val description: String, override val group: String, val value: String = "", val opens: Boolean = false, val danger: Boolean = false, override val icon: Int? = null, val run: () -> Unit) : Item
+private data class Action(override val label: String, override val description: String, override val group: String, val value: String = "", val opens: Boolean = false, val danger: Boolean = false, override val icon: Int? = null,
+    /** what a new version brings, under the row */
+    val notes: List<String> = emptyList(), val run: () -> Unit) : Item
 /** a fact to read, nothing to change */
 private data class Info(override val label: String, override val description: String, override val group: String, val value: String = "", override val icon: Int? = null) : Item
 private data class Input(override val label: String, override val description: String, override val group: String, val keyboard: KeyboardType, override val icon: Int? = null, val submit: (String) -> Unit) : Item
@@ -177,15 +184,11 @@ private sealed class Page(@StringRes private val name: Int = 0) {
     data object NewsCountry : Page(R.string.country_of_the_news)
     data object NewsFeeds : Page(R.string.your_feeds)
     data object Pictures : Page(R.string.picture)
+    data object LanguagePage : Page(R.string.language_name)
+    data object Phone : Page(R.string.set_up_from_phone)
     data class CalendarOne(val index: Int, val calendar: String) : Page() {
         override val title get() = calendar
     }
-}
-
-private fun interval(sec: Int) = when {
-    sec < 60 -> plural(R.plurals.seconds, sec)
-    sec < 3600 -> plural(R.plurals.minutes, sec / 60)
-    else -> plural(R.plurals.hours, sec / 3600)
 }
 
 private fun weightText(w: Int) = when (w) {
@@ -201,17 +204,6 @@ private fun calendarSite(url: String): String = runCatching { java.net.URI(Cal.n
 /** A feed's site, and its path without the query (a feed address may carry a key): shown instead of the whole address. */
 private fun feedName(url: String): String = runCatching { java.net.URI(Feeds.normalizeUrl(url)).host?.removePrefix("www.") }.getOrNull() ?: url.take(40)
 private fun feedPath(url: String): String = runCatching { java.net.URI(Feeds.normalizeUrl(url)).path.orEmpty().take(40) }.getOrDefault("")
-
-/** The look, the margins and the widgets back to how they were at first (apps, wallpaper, weather and calendars stay). */
-private fun resetLook(c: Config): Config {
-    val d = Config()
-    return c.copy(
-        iconScale = d.iconScale, showLabels = d.showLabels, labelsSelectedOnly = d.labelsSelectedOnly, tileShape = d.tileShape, sideMargin = d.sideMargin, bottomMargin = d.bottomMargin,
-        cardSize = d.cardSize, plates = d.plates, glass = d.glass, glassKind = d.glassKind, frost = d.frost, shadows = d.shadows,
-        clock24 = d.clock24, clockSize = d.clockSize, clockFont = d.clockFont, clockWeight = d.clockWeight,
-        showDate = d.showDate, dateSize = d.dateSize,
-    )
-}
 
 private enum class SetZone { NAV, CONTENT }
 
@@ -236,9 +228,7 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
     var galleryAt by remember { mutableStateOf(0) }
     val picks = remember { mutableStateListOf<String>() }
     val c = state.config
-    val gridApps = remember(state.apps, c.appOrder) {
-        c.appOrder.mapNotNull { pkg -> state.apps.firstOrNull { it.pkg == pkg } } + state.apps.filter { it.pkg !in c.appOrder }.sortedBy { it.label.lowercase() }
-    }
+    val gridApps = remember(state.apps, c.appOrder, c.names, Lang.current) { Apps.arranged(state.apps, c) }
     fun set(change: (Config) -> Config) = state.update(change)
     val page = pages.lastOrNull()
     val onGrid = page == null && section == Section.APPS
@@ -264,7 +254,7 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
     fun open(p: Page) { keep(where); pages.add(p); selected = 0 }
     fun back() {
         when {
-            pages.isNotEmpty() -> { pages.removeAt(pages.lastIndex); selected = selectedAt[pages.lastOrNull()?.title ?: section.name] ?: 0 }
+            pages.isNotEmpty() -> { if (pages.last() == Page.Phone) state.phone.stop(); pages.removeAt(pages.lastIndex); selected = selectedAt[pages.lastOrNull()?.title ?: section.name] ?: 0 }
             zone == SetZone.CONTENT -> { keep(where); zone = SetZone.NAV }
             else -> state.screen = Screen.HOME
         }
@@ -288,14 +278,14 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
                 scope.launch {
                     val found = withContext(Dispatchers.IO) { runCatching { Net.searchCities(q) }.getOrNull() }
                     cityResults = found
-                    cityStatus = when { found == null -> str(R.string.the_weather_service_cannot_be); found.isEmpty() -> str(R.string.nothing_found); else -> "" }
+                    cityStatus = when { found == null -> str(R.string.search_did_not_work); found.isEmpty() -> str(R.string.nothing_found); else -> "" }
                 }
             })
             if (cityStatus.isNotEmpty()) add(Info(cityStatus, "", ""))
             cityResults?.takeIf { it.isNotEmpty() }?.forEach { city ->
                 add(Pick(city.name, city.detail, str(R.string.search_results), c.city == city) { set { it.copy(city = city) }; back() })
             }
-            Weather.PRESET_CITIES.forEach { city ->
+            Cities.presets(Feeds.regionOf(state.boxTag())).forEach { city ->
                 add(Pick(city.name, city.detail, str(R.string.popular_cities), c.city?.name == city.name && c.city?.lat == city.lat, R.drawable.g_pin) { set { it.copy(city = city) }; back() })
             }
         }
@@ -303,23 +293,26 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
             add(Input(str(R.string.add_a_link), str(R.string.the_secret_address_in_ical_format), "", KeyboardType.Uri, R.drawable.g_search) { raw ->
                 val url = Cal.normalizeUrl(raw)
                 calendarStatus = when {
-                    !Cal.validUrl(url) -> str(R.string.that_does_not_look_like_a)
+                    !Cal.validUrl(url) -> str(R.string.that_does_not_look_like_a_link_it)
                     url in c.calendars -> str(R.string.this_calendar_is_already_on_the)
-                    else -> { set { it.copy(calendars = it.calendars + url) }; str(R.string.calendar_added) }
+                    c.calendars.size >= Config.MAX_CALENDARS -> str(R.string.no_more_calendars, Config.MAX_CALENDARS)
+                    else -> { set { it.copy(calendars = it.calendars + url) }; str(R.string.connected, c.calendars.size + 1) }
                 }
             })
             if (calendarStatus.isNotEmpty()) add(Info(calendarStatus, "", "", "", R.drawable.g_info))
             val connected = str(R.string.connected, c.calendars.size)
             c.calendars.forEachIndexed { i, url ->
                 val name = calendarName(state, url, i)
-                add(Action(name, str(R.string.ok_to_remove_it), connected, calendarSite(url), opens = true, icon = R.drawable.g_picture) { open(Page.CalendarOne(i, name)) })
+                add(Action(name, "", connected, calendarSite(url), opens = true, icon = R.drawable.g_picture) { open(Page.CalendarOne(i, name)) })
             }
             add(Action(
-                str(R.string.refresh_now), str(R.string.read_the_calendars_again), "",
-                if (state.calendarLoading) str(R.string.loading) else state.calendar?.let { str(R.string.read_at, Cal.localTime(it.at).toLocalTime().toString().take(5)) } ?: str(R.string.not_read_yet),
+                str(R.string.refresh_list), "", "",
+                if (state.calendarLoading) str(R.string.loading) else state.calendar?.let { Cal.localTime(it.at).toLocalTime().toString().take(5) }.orEmpty(),
             ) { state.refreshCalendarNow() })
         }
-        Page.Pictures -> emptyList()
+        Page.Pictures, Page.Phone -> emptyList()
+        // the box's language and those of its country first, then the others by their names
+        Page.LanguagePage -> Cities.languages(state.boxTag()).map { l -> Pick(Lang.name(l), "", "", c.language == l) { set { it.copy(language = l) }; back() } }
         Page.NewsCountry -> buildList {
             val shown = Feeds.countryOf(c.newsCountry, state.boxTag(), Lang.current)
             val group = str(R.string.google_news_editions, Feeds.COUNTRIES.size)
@@ -351,11 +344,11 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
             }
         }
         is Page.CalendarOne -> listOf(
-            Action(str(R.string.remove_the_calendar), str(R.string.it_leaves_the_home_screen), "", danger = true) {
+            Action(str(R.string.p_remove), "", "", danger = true) {
                 set { it.copy(calendars = it.calendars.filterIndexed { i, _ -> i != page.index }) }
                 back()
             },
-            Action(str(R.string.keep_it), "", "") { back() },
+            Action(str(R.string.cancel), "", "") { back() },
         )
         null -> when (section) {
             // the apps are a grid of tiles (AppsGrid), not rows
@@ -364,30 +357,45 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
                 add(choice(str(R.string.colour_theme), str(R.string.colour_theme_description), "", Themes.ALL.map { it.id to str(it.name) }, c.theme) { v -> set { it.copy(theme = v) } })
                 val row = str(R.string.app_row)
                 add(choice(str(R.string.tiles), str(R.string.square_icons_or_the_wide_banners), row, TileShape.entries.map { it to it.label }, c.tileShape) { v -> set { it.copy(tileShape = v) } })
+                add(choice(str(R.string.icon_style), str(R.string.icon_style_description), row, IconStyle.entries.map { it to it.label }, c.iconStyle) { v -> set { it.copy(iconStyle = v) } })
                 add(range(str(R.string.icon_size), str(R.string.how_big_the_app_tiles_are), row, c.iconScale, 50, 140, 10, "%") { v -> set { it.copy(iconScale = v) } })
                 val labels = if (!c.showLabels) 2 else if (c.labelsSelectedOnly) 1 else 0
                 add(choice(str(R.string.app_names), str(R.string.a_name_under_each_tile_only), row,
                     listOf(0 to str(R.string.all), 1 to str(R.string.selected_only), 2 to str(R.string.labels_none)), labels) { v -> set { it.copy(showLabels = v != 2, labelsSelectedOnly = v == 1) } })
                 add(range(str(R.string.side_margin), str(R.string.space_left_and_right_of_the), row, c.sideMargin, 0, 300, 10, " px") { v -> set { it.copy(sideMargin = v) } })
                 add(range(str(R.string.bottom_margin), str(R.string.space_below_the_row), row, c.bottomMargin, 0, 200, 10, " px") { v -> set { it.copy(bottomMargin = v) } })
+                // on its own: with the widgets' plates off too (its colour is then Auto), with their glass
+                add(Toggle(str(R.string.row_background), str(R.string.row_background_description), row, c.rowPlate) { v -> set { it.copy(rowPlate = v) } })
                 val cards = str(R.string.widgets)
                 add(choice(str(R.string.font), str(R.string.for_the_clock_the_date_the), cards, Fonts.ALL.map { it.id to it.label }, c.clockFont) { v -> set { it.copy(clockFont = v) } })
                 add(choice(str(R.string.clock_weight), str(R.string.from_thin_to_bold_digits), cards, Fonts.WEIGHTS.map { it to weightText(it) }, c.clockWeight) { v -> set { it.copy(clockWeight = v) } })
                 add(range(str(R.string.text_size), str(R.string.all_the_text_on_the_weather), cards, c.cardSize, 60, 160, 5, "%") { v -> set { it.copy(cardSize = v) } })
-                add(choice(str(R.string.card_colour), str(R.string.auto_all_the_cards_turn_light), cards, PlateMode.entries.map { it to it.label }, c.plates) { v -> set { it.copy(plates = v) } })
+                add(choice(str(R.string.card_colour), str(R.string.card_background_description), cards, PlateMode.entries.map { it to it.label }, c.plates) { v -> set { it.copy(plates = v) } })
                 // Glass: off, frosted or liquid (the switch of Frosted glass before); the frost goes for both kinds
-                if (c.wallpaperOn) add(choice(str(R.string.glass), str(R.string.glass_description), cards,
+                // the glass of every plate, the widgets' and the row's: shown while either has one
+                val plates = c.plates != PlateMode.NONE || c.rowPlate || c.iconStyle == IconStyle.GLASS
+                if (c.wallpaperOn && plates) add(choice(str(R.string.glass), str(R.string.glass_description), cards,
                     listOf<Pair<GlassKind?, String>>(null to str(R.string.off)) + GlassKind.entries.map { it to it.label }, if (c.glass) c.glassKind else null) { v ->
                     set { if (v == null) it.copy(glass = false) else it.copy(glass = true, glassKind = v) } })
-                if (c.wallpaperOn && c.glass) add(choice(str(R.string.frost), str(R.string.how_much_the_glass_blurs_the), cards,
+                if (c.wallpaperOn && c.glass && plates) add(choice(str(R.string.frost), str(R.string.how_much_the_glass_blurs_the), cards,
                     (0..100 step 10).map { it to if (it == 0) str(R.string.off) else "$it%" }, c.frost / 10 * 10) { v -> set { it.copy(frost = v) } })
                 add(Toggle(str(R.string.shadows), str(R.string.a_soft_shadow_under_the_clock), cards, c.shadows) { v -> set { it.copy(shadows = v) } })
                 add(Toggle(str(R.string.pixel_shift_oled), str(R.string.the_clock_the_cards_and_the), cards, c.pixelShift) { v -> set { it.copy(pixelShift = v) } })
             }
             Section.WIDGETS -> buildList {
+                val layout = str(R.string.layout)
+                add(Action(str(R.string.arrange_widgets), str(R.string.arrange_widgets_description), layout, str(if (c.layout.custom) R.string.layout_own else R.string.layout_automatic), opens = true) {
+                    // out of Settings onto the home screen, in the edit mode of the widgets
+                    state.screen = Screen.HOME; state.arrangeAsked = true
+                })
+                if (c.layout.custom) add(Action(str(R.string.arrange_auto), str(R.string.arrange_auto_description), layout) {
+                    set { it.copy(layout = it.layout.copy(custom = false)) }
+                    state.notices.show(tld.my.simpletv.ui.NoticeKind.DONE, str(R.string.widgets_arranged))
+                })
                 val clock = str(R.string.clock)
-                add(choice(str(R.string.format), str(R.string.n12_hour_or_24_hour), clock, listOf(true to str(R.string.n24_hour), false to str(R.string.n12_hour_am_pm)), c.clock24) { v -> set { it.copy(clock24 = v) } })
-                add(range(str(R.string.size), str(R.string.the_height_of_the_digits), clock, c.clockSize, 80, 220, 10, " px") { v -> set { it.copy(clockSize = v) } })
+                add(choice(str(R.string.format), "", clock, listOf(true to str(R.string.n24_hour), false to str(R.string.n12_hour_am_pm)), c.clock24) { v -> set { it.copy(clock24 = v) } })
+                // placed by hand, the clock's card decides the digits' size
+                if (!c.layout.custom) add(range(str(R.string.size), str(R.string.the_height_of_the_digits), clock, c.clockSize, 80, 220, 10, " px") { v -> set { it.copy(clockSize = v) } })
                 // the date in the clock's group, the weight with the font in Appearance (Simple LG launcher 2.2.5)
                 add(Toggle(str(R.string.show_the_date), str(R.string.the_weekday_and_the_date_beside), clock, c.showDate) { v -> set { it.copy(showDate = v) } })
                 if (c.showDate) add(range(str(R.string.date_size), str(R.string.the_size_of_the_weekday_and), clock, c.dateSize, 60, 160, 5, "%") { v -> set { it.copy(dateSize = v) } })
@@ -395,6 +403,7 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
                 add(Toggle(str(R.string.show_the_weather), str(R.string.the_temperature_and_the_forecast), weather, c.weatherOn) { v -> set { it.copy(weatherOn = v) } })
                 add(Action(str(R.string.city), str(R.string.pick_a_city_from_the_list), weather, c.city?.name ?: str(R.string.not_chosen), opens = true) { open(Page.CityPage) })
                 add(choice(str(R.string.temperature_unit), str(R.string.degrees_celsius_or_fahrenheit), weather, listOf(false to str(R.string.celsius_c), true to str(R.string.fahrenheit_f)), c.fahrenheit) { v -> set { it.copy(fahrenheit = v) } })
+                if (c.weatherOn) add(choice(str(R.string.detail), str(R.string.detail_description), weather, listOf(0 to str(R.string.detail_brief), 1 to str(R.string.detail_usual), 2 to str(R.string.detail_full)), c.weatherDetail) { v -> set { it.copy(weatherDetail = v) } })
                 val calendar = str(R.string.calendar)
                 add(Toggle(str(R.string.show_the_calendar), str(R.string.the_day_s_events_in_the), calendar, c.calendarOn) { v -> set { it.copy(calendarOn = v) } })
                 add(Action(str(R.string.calendars), str(R.string.ical_links_from_google_calendar), calendar,
@@ -414,8 +423,8 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
                 if (c.wallpaperOn) add(Action(str(R.string.picture), str(R.string.gallery_description), "", if (c.wallpaperPicks.isEmpty()) str(R.string.all) else plural(R.plurals.pictures_n, c.wallpaperPicks.size), opens = true) { openGallery() })
                 if (c.wallpaperOn) {
                     val show = str(R.string.slideshow)
-                    add(choice(str(R.string.change_every), str(R.string.how_long_each_picture_stays_on), show, Config.INTERVALS.map { it to interval(it) }, c.intervalSec) { v -> set { it.copy(intervalSec = v) } })
-                    add(Toggle(str(R.string.shuffle), str(R.string.random_order_off_in_turn), show, c.shuffle) { v -> set { it.copy(shuffle = v) } })
+                    add(choice(str(R.string.change_every), str(R.string.how_long_each_picture_stays_on), show, Config.INTERVALS.map { it to intervalText(it) }, c.intervalSec) { v -> set { it.copy(intervalSec = v) } })
+                    add(Toggle(str(R.string.shuffle), str(R.string.random_order), show, c.shuffle) { v -> set { it.copy(shuffle = v) } })
                 }
                 if (c.wallpaperOn) {
                     val brightness = str(R.string.brightness)
@@ -423,12 +432,14 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
                     if (c.dim != DimMode.OFF) add(range(str(R.string.dimming), str(R.string.how_much_darker), brightness, c.dimStrength, 10, 70, 10, "%") { v -> set { it.copy(dimStrength = v) } })
                 }
                 add(choice(str(R.string.screen_saver), str(R.string.screen_saver_description), str(R.string.screen_saver),
-                    Config.SAVER_MINUTES.map { it to if (it == 0) str(R.string.off) else str(R.string.after_n, interval(it * 60)) }, c.saverMinutes) { v -> set { it.copy(saverMinutes = v) } })
+                    Config.SAVER_MINUTES.map { it to if (it == 0) str(R.string.off) else str(R.string.after_n, intervalText(it * 60)) }, c.saverMinutes) { v -> set { it.copy(saverMinutes = v) } })
                 val folder = (Wallpapers.folder(context)?.absolutePath ?: "/sdcard/Android/data/tld.my.simpletv/files/wallpapers") + "/"
-                add(Info(str(R.string.picture_folder), str(R.string.add_your_own_pictures_from_a, folder), str(R.string.your_own_pictures), "adb push"))
+                add(Info(str(R.string.p_your_photos), folder, str(R.string.p_your_photos), "adb push"))
             }
             Section.HOME -> buildList {
-                add(choice(if (Lang.current == tld.my.simpletv.Language.EN) "Language" else str(R.string.language) + " · Language", str(R.string.the_language_of_the_launcher_same), "", LangSetting.entries.map { it to Lang.name(it) }, c.language) { v -> set { it.copy(language = v) } })
+                add(Action(str(R.string.set_up_from_phone), str(R.string.set_up_from_phone_description), "", opens = true) { state.phone.start(); open(Page.Phone) })
+                add(Action(if (Lang.current == tld.my.simpletv.Language.EN) "Language" else str(R.string.language_name) + " · Language", str(R.string.the_language_of_the_launcher_same), "", Lang.name(c.language), opens = true) { open(Page.LanguagePage) })
+                add(Toggle(str(R.string.nav_sound), str(R.string.nav_sound_description), "", c.navSound) { v -> set { it.copy(navSound = v) } })
                 add(Action(str(R.string.reset_look_and_clock), str(R.string.sizes_margins_cards_and_the), "") { set(::resetLook) })
                 // read again whenever the launcher comes back (from the box's settings, say)
                 @Suppress("UNUSED_VARIABLE") val again = state.resumes
@@ -444,16 +455,13 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
                     if (!isHome) HomeRole.openHomeSettings(context) else if (!homeKey) HomeRole.openAccessibility(context) else HomeRole.openHomeSettings(context)
                 })
                 val about = str(R.string.about)
-                add(Info("Simple TV launcher", str(R.string.the_android_tv_version_of_simple), about, BuildConfigInfo.version(context)))
-                add(Toggle(str(R.string.check_for_new_versions), str(R.string.check_for_new_versions_description), about, c.updateCheck) { v -> set { it.copy(updateCheck = v) } })
+                add(Info("Simple TV launcher", "github.com/fardroid/AndroidTV_Simple_Launcher", about, BuildConfigInfo.version(context)))
+                add(Toggle(str(R.string.check_for_new_versions), str(R.string.check_versions_description), about, c.updateCheck) { v -> set { it.copy(updateCheck = v) } })
                 if (c.updateCheck) {
                     val found = state.update
-                    add(Action(str(R.string.check_for_a_new_version), found?.url.orEmpty(), about, when (state.updateStatus) {
-                        UpdateStatus.LOOKING -> str(R.string.looking_for_a_new_version)
-                        UpdateStatus.LATEST -> str(R.string.this_is_the_latest_version)
-                        UpdateStatus.FAILED -> str(R.string.could_not_look_for_a_new_version)
-                        else -> found?.let { str(R.string.version_n_is_out, it.version) }.orEmpty()
-                    }) { state.checkUpdateNow() })
+                    // what the new version brings, in the row itself: seen before anything is pressed
+                    if (found != null && found.apk.isNotEmpty()) add(Action(str(R.string.update_the_launcher), "", about, state.updateProgress?.let { "${(it * 100).toInt()}%" } ?: state.updateText(), notes = state.updateNotes()) { state.updatePressed {} })
+                    else add(Action(str(R.string.check_for_a_new_version), found?.url.orEmpty(), about, state.updateText()) { state.checkUpdateNow() })
                 }
                 add(Action(str(R.string.tv_settings), str(R.string.network_sound_accounts_apps_the), "", opens = true) { Apps.openTvSettings(context) })
             }
@@ -463,7 +471,7 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
     if (items.isNotEmpty() && selected !in items.indices) selected = items.lastIndex
 
     // the rows whose change shows on the home screen: Settings steps aside for a moment (as in the webOS app)
-    val peekLabels = remember(Lang.current) { setOf(str(R.string.format), str(R.string.size), str(R.string.show_the_date), str(R.string.date_size), str(R.string.temperature_unit)) }
+    val peekLabels = remember(Lang.current) { setOf(str(R.string.format), str(R.string.size), str(R.string.show_the_date), str(R.string.date_size), str(R.string.temperature_unit), str(R.string.detail)) }
     val peekAnim = remember { Animatable(0f) }
     var peekBar by remember { mutableStateOf<Pair<String, String>?>(null) }
     var peekStamp by remember { mutableStateOf(0) }
@@ -484,7 +492,10 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
     var editing by remember { mutableStateOf(false) }
 
     SideEffect {
+        if (state.screen != Screen.SETTINGS) return@SideEffect
+        keys.mark = { listOf(zone, section, selected, appAt, galleryAt, folderIn, pages.size) }
         keys.handler = handler@{ key, _ ->
+            if (page == Page.Phone) { if (key == Nav.BACK) back(); return@handler }
             val item = items.getOrNull(selected)
             // while the home screen shows a change: ← → go on changing it; ↑ ↓ and Back bring Settings back first
             if (peekBar != null && (key == Nav.UP || key == Nav.DOWN || key == Nav.BACK)) { endPeek(); return@handler }
@@ -572,18 +583,19 @@ fun SettingsPanel(state: LauncherState, keys: KeyTarget) {
             }
             BasicText(if (onGallery) str(if (folderIn == null) R.string.choose_where_the_pictures_are_back_returns else R.string.ok_ticks_pictures_for_a_slideshow_or_opens) else if (onGrid && zone == SetZone.CONTENT) str(R.string.ok_shows_or_hides_an_app) else hint, Modifier.padding(top = 10.dp, bottom = 30.dp), style = text(21f, 400, Ui.muted))
             if (onGallery) GalleryGrid(folders, folderIn, if (zone == SetZone.CONTENT) galleryAt else -2, picks, canReadDevice, Modifier.weight(1f))
-            else if (onGrid) AppsGrid(gridApps, c.hidden, if (zone == SetZone.CONTENT) appAt else -2, Modifier.weight(1f))
+            else if (onGrid) AppsGrid(gridApps, c, if (zone == SetZone.CONTENT) appAt else -2, Modifier.weight(1f))
             else OptionList(items, Modifier.weight(1f), where, if (zone == SetZone.CONTENT) selected else -1, editing, inputFocus, { rowBounds = it }) { editing = false; keys.refocus() }
             val footer = when {
                 zone != SetZone.CONTENT -> ""
                 onGallery -> if (galleryAt == -1) str(R.string.nothing_ticked_all_the_pictures_show) else galleryFooter(folders, folderIn, galleryAt, picks)
                 onGrid -> if (appAt == -1) str(R.string.back_to_a_to_z_hold)
-                    else gridApps.getOrNull(appAt)?.let { app -> app.label + if (app.pkg in c.hidden) str(R.string.hidden_from_the_home_screen) else str(R.string.on_the_home_screen) }.orEmpty()
+                    else gridApps.getOrNull(appAt)?.let { app -> Apps.label(app, c) + " · " + str(if (app.pkg in c.hidden) R.string.app_out_of_row else R.string.p_on_home) }.orEmpty()
                 else -> items.getOrNull(selected)?.description.orEmpty()
             }
             BasicText(footer, Modifier.padding(start = 24.dp, top = 16.dp, bottom = 56.dp).heightIn(min = 64.dp), style = text(22f, 400, Hue.textSecondary, 1.45f), maxLines = 3)
         }
     }
+    if (page == Page.Phone) PhoneScreen(state.phone) { back() }
     // a change being shown on the home screen: the row stays where it is, on a soft halo of Settings' own colour, and the rest
     // of Settings fades (as in the webOS app)
     if (peekBar != null || peekAnim.value > 0f) rowBounds?.let { b -> items.getOrNull(selected)?.let { PeekRow(it, b, peekAnim.value) } }
@@ -690,7 +702,7 @@ private fun OptionList(items: List<Item>, modifier: Modifier, where: String, sel
         items(entries.size, key = { n -> "$where/$n" }) { n ->
             val e = entries[n]
             if (e.heading != null) {
-                BasicText(e.heading.uppercase(), Modifier.padding(start = 26.dp, top = if (n == 0) 0.dp else 30.dp, bottom = 12.dp), style = text(19f, 600, Ui.muted, spacing = (19f * 0.08f).sp))
+                BasicText(upper(e.heading), Modifier.padding(start = 26.dp, top = if (n == 0) 0.dp else 30.dp, bottom = 12.dp), style = text(19f, 600, Ui.muted, spacing = (19f * 0.08f).sp))
             } else {
                 val item = items[e.index]
                 val top = if (e.first && n > 0 && entries[n - 1].heading == null) 30.dp else 0.dp
@@ -714,11 +726,13 @@ private fun RowView(item: Item, first: Boolean, last: Boolean, gapAbove: android
     ) {
         // hairlines between the rows of a group, hidden around the focused one
         if (!first && !on && !afterFocused) Box(Modifier.padding(horizontal = 24.dp).fillMaxWidth().height(1.dp).background(Ui.hairline))
+        val notes = (item as? Action)?.notes.orEmpty()
+        Column(Modifier.fillMaxWidth().background(if (notes.isEmpty()) Color.Transparent else bg, RoundedCornerShape(22.dp))) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 76.dp)
                 // where the focused row is on the screen: a change shown on the home screen keeps it there (PeekRow)
                 .then(if (on) Modifier.onGloballyPositioned { onFocusedRow(it.boundsInRoot()) } else Modifier)
-                .background(bg, RoundedCornerShape(22.dp)).padding(horizontal = 24.dp, vertical = 10.dp),
+                .background(if (notes.isEmpty()) bg else Color.Transparent, RoundedCornerShape(22.dp)).padding(horizontal = 24.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             item.icon?.let { Image(androidx.compose.ui.res.painterResource(it), null, Modifier.padding(end = 28.dp).size(40.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (on) Ui.onPillValue else Hue.textSecondary)) }
@@ -746,6 +760,8 @@ private fun RowView(item: Item, first: Boolean, last: Boolean, gapAbove: android
                 is Input -> {}
             }
         }
+        if (notes.isNotEmpty()) Points(notes, str(R.string.what_is_new), 23f, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 14.dp), labelColor, if (on) Ui.onPillValue else Ui.green)
+        }
     }
 }
 
@@ -764,7 +780,7 @@ private fun SwitchMark(checked: Boolean, onPill: Boolean) {
 private fun InputField(item: Input, onPill: Boolean, editing: Boolean, focus: FocusRequester, done: () -> Unit) {
     var value by remember { mutableStateOf("") }
     Box(contentAlignment = Alignment.CenterStart) {
-        if (value.isEmpty()) BasicText(if (onPill && !editing) item.label + str(R.string.ok_to_type) else item.label, style = text(27f, 400, if (onPill) Ui.onPillValue else Hue.textPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (value.isEmpty()) BasicText(if (onPill && !editing) item.label + "  ·  OK" else item.label, style = text(27f, 400, if (onPill) Ui.onPillValue else Hue.textPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
         BasicTextField(
             value, { value = it },
             Modifier.fillMaxWidth().focusRequester(focus),
@@ -785,7 +801,7 @@ private const val GRID_TILE = 150
 
 /** `focused`: the focused tile, -1 for the button above the tiles, -2 when the focus is in the list of sections. */
 @Composable
-private fun AppsGrid(apps: List<AppEntry>, hidden: Set<String>, focused: Int, modifier: Modifier) {
+private fun AppsGrid(apps: List<AppEntry>, c: Config, focused: Int, modifier: Modifier) {
     Row(Modifier.padding(bottom = 8.dp)) { Pill(str(R.string.reset_the_order), focused == -1) }
     val rows = apps.chunked(GRID_COLS)
     val list = rememberLazyListState()
@@ -802,33 +818,29 @@ private fun AppsGrid(apps: List<AppEntry>, hidden: Set<String>, focused: Int, mo
     LazyColumn(modifier.fillMaxWidth(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 24.dp, end = 24.dp, bottom = 20.dp)) {
         items(rows.size, key = { r -> rows[r].first().pkg }) { r ->
             Row(Modifier.padding(top = 20.dp)) {
-                rows[r].forEachIndexed { i, app -> AppTile(app, app.pkg !in hidden, focused == r * GRID_COLS + i); Spacer(Modifier.width(16.dp)) }
+                rows[r].forEachIndexed { i, app -> AppTile(tileOf(app, c), c.iconStyle, app.pkg !in c.hidden, focused == r * GRID_COLS + i); Spacer(Modifier.width(16.dp)) }
             }
         }
     }
 }
 
 @Composable
-private fun AppTile(app: AppEntry, shown: Boolean, focused: Boolean) {
+private fun AppTile(item: TileItem, style: IconStyle, shown: Boolean, focused: Boolean) {
     val grow by animateFloatAsState(if (focused) 1.12f else 1f, tween(160, easing = Ease.dock), label = "appTile")
     Column(Modifier.width(GRID_TILE.dp).padding(bottom = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(GRID_TILE.dp).graphicsLayer { scaleX = grow; scaleY = grow }) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = if (shown) 1f else 0.45f }.clip(RoundedCornerShape(24.dp))
-                    .background(if (focused) Hue.tileBgFocus else Hue.tileBg)
+                    .background(tileBox(item, style, focused))
                     .then(if (focused) Modifier.border(3.dp, Ui.pill, RoundedCornerShape(24.dp)) else Modifier),
                 contentAlignment = Alignment.Center,
-            ) {
-                val icon = app.icon
-                if (icon != null) Image(icon, null, if (app.iconFull) Modifier.fillMaxSize() else Modifier.fillMaxSize(0.8f), contentScale = ContentScale.Fit, filterQuality = FilterQuality.Medium)
-                else BasicText(app.label.take(1).uppercase(), style = text(64f, 600))
-            }
+            ) { TileArt(item, style, TileShape.ICON, GRID_TILE.toFloat(), GRID_TILE.toFloat()) }
             // a tick on the apps that are on the home screen
             if (shown) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(34.dp).background(Color(0xE6F2F2F7), CircleShape), contentAlignment = Alignment.Center) {
                 BasicText("✓", style = text(20f, 700, Ui.onPill, 1f))
             }
         }
-        BasicText(app.label, Modifier.padding(top = 12.dp), style = text(20f, 400, if (focused) Hue.textPrimary else Hue.textSecondary).copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BasicText(item.label, Modifier.padding(top = 12.dp), style = text(20f, 400, if (focused) Hue.textPrimary else Hue.textSecondary).copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -844,7 +856,7 @@ private fun Pill(label: String, focused: Boolean) {
 private fun galleryFooter(folders: List<GalleryFolder>, inside: Int?, at: Int, picks: List<String>): String {
     val folder = inside?.let { folders.getOrNull(it) }
     return when {
-        folder != null -> folder.name + " · " + str(R.string.n_of_m_ticked, folder.pictures.count { it in picks }, folder.pictures.size)
+        folder != null -> folder.name + " · " + str(R.string.p_chosen, "${folder.pictures.count { it in picks }} / ${folder.pictures.size}")
         at < folders.size -> folders[at].name + " · " + plural(R.plurals.pictures_n, folders[at].pictures.size)
         else -> str(R.string.ok_allows_the_launcher_to_read_the_pictures)
     }
@@ -853,7 +865,7 @@ private fun galleryFooter(folders: List<GalleryFolder>, inside: Int?, at: Int, p
 @Composable
 private fun GalleryGrid(folders: List<GalleryFolder>, inside: Int?, focused: Int, picks: List<String>, canRead: Boolean, modifier: Modifier) {
     val folder = inside?.let { folders.getOrNull(it) }
-    Row(Modifier.padding(bottom = 8.dp)) { Pill(str(R.string.untick_all), focused == -1) }
+    Row(Modifier.padding(bottom = 8.dp)) { Pill(str(R.string.p_none), focused == -1) }
     val tiles: List<String> = folder?.pictures ?: (folders.map { it.id } + if (canRead) emptyList() else listOf("ask"))
     val rows = tiles.chunked(GALLERY_COLS)
     val list = rememberLazyListState()

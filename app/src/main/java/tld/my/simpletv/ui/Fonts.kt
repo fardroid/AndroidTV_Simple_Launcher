@@ -52,8 +52,12 @@ object Fonts {
 /** The font the widgets use now (Settings → Widgets → Font); MainActivity keeps it in step with the settings. */
 object WidgetFont {
     var id by mutableStateOf("inter")
+    /** Card background: Off: the words lie right on the picture, and get a shadow */
+    var halo by mutableStateOf(false)
 }
+
+private val HALO = androidx.compose.ui.graphics.Shadow(Color(0xA6000000), androidx.compose.ui.geometry.Offset(0f, 2f), 14f)
 
 /** The widgets' text: as `text`, in the chosen font. Read during composition, so the cards redraw when the font changes. */
 fun wtext(size: Float, weight: Int = 400, color: Color = Hue.textPrimary, lineHeight: Float = 1.2f, spacing: TextUnit = TextUnit.Unspecified): TextStyle =
-    text(size, weight, color, lineHeight, spacing).copy(fontFamily = Fonts.of(WidgetFont.id).family)
+    text(size, weight, color, lineHeight, spacing).copy(fontFamily = Fonts.of(WidgetFont.id).family, shadow = if (WidgetFont.halo) HALO else null)

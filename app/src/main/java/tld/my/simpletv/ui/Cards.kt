@@ -74,9 +74,40 @@ import kotlin.math.roundToInt
 
 // ---------- clock ----------
 
-/** The time (with a small AM/PM beside it in 12-hour mode) and, to its right, the day and the date. */
+/** Placed by hand, the clock's card decides the digits' size: the biggest that fit it, with the date beside the time or under it,
+ *  whichever lets them be bigger (beside unless under is clearly bigger: the usual look). Measured on the widest digits and the longest
+ *  weekday and date, so that the size does not change with the time or the day. The size, and whether the date goes under. */
 @Composable
-fun ClockCard(now: LocalDateTime, c: Config, narrow: Boolean = false) {
+private fun fitClock(w: Int, h: Int, now: LocalDateTime, c: Config, mayGoUnder: Boolean): Pair<Int, Boolean> {
+    val measurer = rememberTextMeasurer(4)
+    val density = LocalDensity.current
+    return remember(w, h, mayGoUnder, c.clockFont, c.clockWeight, c.clockSize, c.dateSize, c.showDate, c.clock24, now.year, Lang.current) {
+        fun width(s: String, size: Float, weight: Int) = measurer.measure(s, wtext(size, weight, lineHeight = 1f), density = density).size.width / density.density
+        val digit = ('0'..'9').maxOf { width(it.toString(), 100f, c.clockWeight) }
+        // per px of the size: four digits and the colon, the letter-spacing after each of the five (0.03em)
+        var k = (4 * digit + width(":", 100f, c.clockWeight)) / 100 + 5 * 0.03f
+        if (!c.clock24) k += 0.12f + maxOf(width("AM", 27f, 300), width("PM", 27f, 300)) / 100 + 0.06f
+        val dateSize = (32f * c.dateSize / 100f).roundToInt(); val dateLine = (dateSize * 1.2f).roundToInt()
+        val dateW = if (!c.showDate) 0f else maxOf(
+            (0..6).maxOf { width(Texts.dateLines(now.toLocalDate().plusDays(it.toLong())).first, dateSize.toFloat(), 500) },
+            (1..12).maxOf { width(Texts.dateLines(java.time.LocalDate.of(now.year, it, 28)).second, dateSize.toFloat(), 400) })
+        val room = w - 80f
+        // a card as tall as the launcher's own layout makes it (whole cells) keeps the digits' size of the settings: nothing changes when
+        // the edit mode opens on it
+        val shape = Plates.clockShape(c)
+        val besideH = if (h == Plates.clockHeight(shape, false)) c.clockSize.toFloat() else h - 24f
+        val underH = if (h == Plates.clockHeight(shape, true)) Plates.narrowClockSize(shape).toFloat() else h - 24f - dateLine - 8
+        val beside = minOf(besideH, (room - dateW) / (k + if (c.showDate) 0.2f else 0f))
+        val under = if (c.showDate && mayGoUnder) minOf(underH, room / k) else -1f
+        val below = under > beside * 1.05f
+        floor(if (below) under else beside).toInt().coerceIn(40, 400) to below
+    }
+}
+
+/** The time (with a small AM/PM beside it in 12-hour mode) and, to its right (or under it), the day and the date. `card`: its place;
+ *  `fit`: placed by hand, its digits fit it. */
+@Composable
+fun ClockCard(now: LocalDateTime, c: Config, card: tld.my.simpletv.Rect, narrowColumn: Boolean = false, fit: Boolean = false) {
     val (time, period) = Texts.timeParts(now, c.clock24)
     // the clock has the colour of the rest of the text on the cards, the theme's (its own colours, dark ones among them, could
     // not be read on a card; Simple LG launcher 2.2.5)
@@ -84,15 +115,18 @@ fun ClockCard(now: LocalDateTime, c: Config, narrow: Boolean = false) {
     fun style(size: Float, weight: Int, alpha: Float = 1f, spacing: Float = 0f): TextStyle =
         wtext(size, weight, lineHeight = 1f, spacing = spacing.sp).copy(color = Color(Themes.current.text1).copy(alpha = alpha), shadow = shadow)
     val shape = Plates.clockShape(c)
-    val size = (if (narrow) Plates.narrowClockSize(shape) else c.clockSize).toFloat()
+    // in the launcher's own layout too the time and the date beside it stay on the card (big digits with a long date did not)
+    val fitted = if (fit || !narrowColumn) fitClock(card.w, card.h, now, c, mayGoUnder = fit) else null
+    val narrow = fitted?.second ?: narrowColumn
+    val size = (fitted?.first ?: if (narrow) Plates.narrowClockSize(shape) else c.clockSize).toFloat()
     val dateSize = (32f * c.dateSize / 100f).roundToInt().toFloat()
     // The digits sit in the middle of the card, by their own height (not the font's line box, which has more room above
     // than below): the baseline comes from the laid-out text, the height of the digits from the font (Fonts.cap).
-    var baseline by remember(c.clockFont, c.clockSize, c.clockWeight) { mutableStateOf(-1f) }
+    var baseline by remember(c.clockFont, size, c.clockWeight) { mutableStateOf(-1f) }
     val density = LocalDensity.current
     val digits = Fonts.of(c.clockFont).cap * size
     val digitsTop = (if (baseline < 0f) size * 0.86f else with(density) { baseline.toDp().value }) - digits
-    val cardH = Plates.clockHeight(shape, narrow).toFloat()
+    val cardH = card.h.toFloat()
     if (narrow) {
         // in a column of three the date goes under the time, on one line; the digits and the date together stand in the middle
         Column(Modifier.fillMaxWidth().height(cardH.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -171,10 +205,11 @@ private fun WeatherCurve(view: WeatherView, now: LocalDateTime, k: Float) {
     }
 }
 
-/** Now, the chosen day by hours, and the next days; ← → choose the day. */
+/** Now, the chosen day by hours, and the next days; ← → choose the day. `level`: how much of it (Detail): 0 now only, 1 and the days,
+ *  2 and the hours. */
 @Composable
-fun WeatherCard(view: WeatherView, k: Float, now: LocalDateTime, focused: Boolean) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 26.dp)) {
+fun WeatherCard(view: WeatherView, k: Float, now: LocalDateTime, focused: Boolean, level: Int = 2) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 26.dp), verticalArrangement = if (level <= 0) Arrangement.Center else Arrangement.Top) {
         Row(Modifier.height((68 * k).dp), verticalAlignment = Alignment.CenterVertically) {
             WeatherGlyph(view.icon, Modifier.size((60 * k).dp))
             Spacer(Modifier.width(20.dp))
@@ -186,9 +221,9 @@ fun WeatherCard(view: WeatherView, k: Float, now: LocalDateTime, focused: Boolea
             }
             if (view.city.isNotEmpty()) BasicText(view.city, style = wtext(22f * k, 500, lineHeight = 1.3f), maxLines = 1)
         }
+        if (level <= 0) return@Column
         Spacer(Modifier.height(6.dp))
-        WeatherCurve(view, now, k)
-        Spacer(Modifier.height(6.dp))
+        if (level >= 2) { WeatherCurve(view, now, k); Spacer(Modifier.height(6.dp)) }
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             view.days.forEach { day ->
                 val bg = if (day.selected) Color.White.copy(alpha = if (focused) 0.21f else 0.14f) else Color.Transparent
@@ -249,12 +284,19 @@ fun CalendarCard(
     val title = if (monthMode) Cal.monthView(data, nowMs, month, dayStart).year.toString() else Cal.relativeDay(offset)
     val heading = if (monthMode) Cal.monthView(data, nowMs, month, dayStart).name else Cal.dayHeading(nowMs, offset)
 
+    // the times' column is as wide as the day's longest time or note ("All day" is long in many languages), up to a third of the card
+    val measurer = rememberTextMeasurer(16)
+    val screen = LocalDensity.current
+    val longest = remember(events, k, WidgetFont.id) {
+        fun width(s: String, size: Float, weight: Int) = measurer.measure(s, wtext(size, weight), maxLines = 1, density = screen).size.width / screen.density + 1
+        maxOf(84 * k, events.maxOfOrNull { maxOf(width(it.time, 22f * k, 600), width(it.note, 14f * k, 400)) } ?: 0f)
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 26.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             NavButton(Glyph.CHEVRON_LEFT, headFocus && focused)
             Entering(title + heading, 0f, 6f, 260, Modifier.weight(1f).padding(horizontal = 16.dp)) {
                 Column {
-                    BasicText(title.uppercase(), style = wtext(14f * k, 600, Hue.accent, 1f, (14f * k * 0.12f).sp))
+                    BasicText(tld.my.simpletv.upper(title), style = wtext(14f * k, 600, Hue.accent, 1f, (14f * k * 0.12f).sp))
                     Spacer(Modifier.height(6.dp))
                     BasicText(heading, style = wtext(26f * k, 500, lineHeight = 1.2f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -263,6 +305,7 @@ fun CalendarCard(
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(top = 14.dp).clipToBounds()) {
             val h = maxHeight.value
+            val timeW = minOf(longest, maxWidth.value * 0.34f)
             // the day: the strip of days and that day's events
             Column(Modifier.fillMaxSize().graphicsLayer { translationY = mode * h * density }) {
                 DayStrip(data, offset, nowMs, focused && !headFocus, k)
@@ -282,7 +325,7 @@ fun CalendarCard(
                                 drawRect(Brush.verticalGradient(*stops.map { it.first to Color.Black.copy(alpha = it.second) }.toTypedArray()), blendMode = BlendMode.DstIn)
                             }
                         }) {
-                            events.drop(from).forEach { e -> EventRow(e, k, many, data) }
+                            events.drop(from).forEach { e -> EventRow(e, k, many, data, timeW) }
                             if (events.isEmpty()) {
                                 BasicText(
                                     if (loading) str(R.string.loading_the_calendar) else if (data != null) str(R.string.nothing_on_this_day) else str(R.string.the_calendar_has_not_loaded_yet),
@@ -339,16 +382,16 @@ private fun DayStrip(data: CalendarData?, offset: Int, nowMs: Long, focused: Boo
 }
 
 @Composable
-private fun EventRow(e: DayEvent, k: Float, many: Boolean, data: CalendarData?) {
+private fun EventRow(e: DayEvent, k: Float, many: Boolean, data: CalendarData?, timeW: Float) {
     val now = e.state == DayEvent.State.NOW
     var m = Modifier.padding(bottom = 12.dp).fillMaxWidth()
         .background(if (now) Color(0x2EFFC36B) else Color(0x12FFFFFF), RoundedCornerShape(20.dp))
     if (now) m = m.border(2.dp, Color(0x8CFFC36B), RoundedCornerShape(20.dp))
     if (e.state == DayEvent.State.PAST) m = m.graphicsLayer { alpha = 0.42f }
     Row(m.padding(start = 14.dp, end = 18.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width((84 * k).dp)) {
-            BasicText(e.time, style = wtext(22f * k, 600, lineHeight = 1.15f), maxLines = 2)
-            if (e.note.isNotEmpty()) BasicText(e.note, Modifier.padding(top = 4.dp), style = wtext(14f * k, 400, if (now) Hue.accent else Hue.textSecondary), maxLines = 1)
+        Column(Modifier.width(timeW.dp)) {
+            BasicText(e.time, style = wtext(22f * k, 600, lineHeight = 1.15f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (e.note.isNotEmpty()) BasicText(e.note, Modifier.padding(top = 4.dp), style = wtext(14f * k, 400, if (now) Hue.accent else Hue.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(16.dp))
         Box(Modifier.width(5.dp).height((44.5f * k).dp).background(Color(Cal.COLORS[e.src % Cal.COLORS.size]), RoundedCornerShape(3.dp)))

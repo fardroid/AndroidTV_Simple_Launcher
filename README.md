@@ -17,19 +17,23 @@ This is the Android TV version of [Simple LG launcher](https://github.com/fardro
 
 ## What's on the screen
 
-- **Clock and date.** A large clock with the weekday and date next to it. Six typefaces, five weights from thin to bold, any size, 12- or 24-hour. The font you pick is used by the weather and calendar cards too.
-- **Weather** from [Open-Meteo](https://open-meteo.com), no account needed: the temperature now, what it feels like, the wind, an hourly curve for the day and seven days ahead. Press ↑ from the app row to step onto it, then ← → move through the days and the curve redraws for each one.
+- **Clock and date.** A large clock with the weekday and date next to it. Six typefaces, five weights from thin to bold, any size, 12- or 24-hour. The font you pick is used by the other widgets too.
+- **Weather** from [Open-Meteo](https://open-meteo.com), no account needed: the temperature now, what it feels like, the wind, an hourly curve for the day and seven days ahead. Press ↑ from the app row to step onto it, then ← → move through the days and the curve redraws for each one. *Detail* makes it a small card with the weather now, or with the next days too.
 - **Calendar.** Add the secret iCal address of a Google Calendar (or any `.ics` link). You can add several, and each gets its own colour. Repeating events, exceptions, moved events and all-day events all work. Step onto it with ↑, use ← → to go through the days, and ↑ once more opens the whole month with a dot under each busy day.
-- **News.** Headlines from Google News for a country you choose (52 editions, in the launcher's language where the country has one) and from up to eight RSS or Atom feeds of your own, newest first. ← → turn the pages, OK shows a headline with a QR code to read it on your phone (Settings → Widgets → News).
+- **News.** Headlines from Google News for a country you choose (54 editions, in the launcher's language where the country has one) and from up to eight RSS or Atom feeds of your own, newest first (from the phone, a site's address is enough). ← → turn the pages, OK shows a headline with a QR code to read it on your phone (Settings → Widgets → News).
 - **Quote of the day.** From Wikiquote, in the launcher's language: the editors' quote of the day where the language has one, otherwise a quote picked by the date from one of about 400 writers and thinkers.
-- **Cards in columns.** The clock and weather, then the calendar or the news, with the quote under them; with both the calendar and the news on, three columns. ← → go from card to card.
-- **New versions.** Once a day (and on request) the launcher looks on GitHub for a newer release and says so with a banner and an *Update* tile. Pressing the tile downloads it, checks its checksum and hands it to Android's installer, which asks you to confirm.
-- **Frosted or liquid glass.** The cards blur the wallpaper behind them, as much as you like or not at all (Settings → Appearance → Glass and Frost); liquid glass also bends the picture at their edges, like a lens. They turn light or dark together, depending on how bright the picture is behind them, so the text stays readable on any picture.
-- **Your apps in one row.** Hold OK on a tile to move it, hide it, open its app info or uninstall it. App names under every tile, only under the selected one, or none. At the end of the row are two tiles of the launcher's own: the box's settings and the launcher's settings.
-- **Screen saver.** After a while without a key, the apps and the cards make way for the wallpaper alone, which slowly zooms and drifts. Any key brings everything back.
-- **Wallpapers.** Thirteen come built in (soft gradients, dunes, auroras, a sea at dawn), shown as a slideshow with shuffle and an interval from 10 seconds to an hour. Settings → Wallpaper → Picture is a gallery with previews: tick the pictures for the slideshow, among the built-in ones, a collection of photos (mountains, nature, space, abstract) that downloads in the background, your own and (once you allow it) the pictures on the box. *Dim the picture* darkens it at night or always.
-- **Thirteen languages:** English, Russian, Spanish, French, German, Italian, Portuguese, Turkish, Ukrainian, Chinese (Simplified), Japanese, Korean and Polish (the Polish texts thanks to [DriftEngineer](https://github.com/DriftEngineer)). It follows the box's language by default. Settings → Home screen → Language changes it.
+- **Widgets where you want them.** The launcher lays them out in columns by itself. Or hold OK on a widget: it is in your hand, the arrows move it, OK changes to its size, OK again puts it down. They always line up on one grid, make way for each other, and Back undoes. Settings → Widgets → *Arrange them automatically* goes back.
+- **New versions.** Once a day (and on request) the launcher looks on GitHub for a newer release and says so with a banner and an *Update* tile. Pressing the tile shows what is new and asks; then it downloads it, checks its checksum and hands it to Android's installer, which asks you to confirm.
+- **Frosted or liquid glass.** The cards blur the wallpaper behind them, as much as you like or not at all (Settings → Appearance → Glass and Frost); liquid glass also bends the picture at their edges, like a lens. They turn light or dark together, depending on how bright the picture is behind them, so the text stays readable on any picture. With *Card background* off, the words lie right on the wallpaper.
+- **Your apps in one row**, on a background in the widgets' look. Hold OK on a tile to move it, hide it, open its app info or uninstall it. App names under every tile, only under the selected one, or none. The box's settings are a tile like any other; the launcher's own settings close the row.
+- **Icon style.** The icons as they are, or only their logos in one colour, on dark, light or glass tiles, or in the theme's colour (Settings → Appearance).
+- **Set up from a phone** (Settings → Home screen). The TV shows a QR code, and the phone's browser opens a page that looks like the TV's Settings: paste calendar links and news feeds, find the city, choose wallpapers, send your own photos, reorder, hide and rename the apps, give them your own icons, save or restore a copy of the settings. There is no app to install: the box serves the page itself, on the home network, only while that screen is open.
+- **Websites as tiles.** Add one on the phone page; it opens in the box's browser.
+- **Screen saver.** After a while without a key, the apps and the cards make way for the wallpaper alone, which slowly zooms and drifts, in random order. Any key brings everything back.
+- **Wallpapers.** A new installation starts with a slideshow of mountains. Thirteen pictures come built in (soft gradients, dunes, auroras, a sea at dawn), shown as a slideshow with shuffle and an interval from 10 seconds to an hour. Settings → Wallpaper → Picture is a gallery with previews: tick the pictures for the slideshow, among the built-in ones, a collection of photos (mountains, nature, space, abstract) that downloads in the background, your own and (once you allow it) the pictures on the box. *Dim the picture* darkens it at night or always.
+- **35 languages:** English, Russian, Spanish, French, German, Italian, Portuguese, Turkish, Ukrainian, Chinese (Simplified), Japanese, Korean, Polish (thanks to [DriftEngineer](https://github.com/DriftEngineer)), Lithuanian, Latvian, Estonian, Czech, Slovak, Slovenian, Croatian, Serbian, Hungarian, Romanian, Dutch, Swedish, Danish, Norwegian, Finnish, Catalan, Belarusian, Bulgarian, Greek, Azerbaijani, Vietnamese and Indonesian. It follows the box's language by default. Settings → Home screen → Language changes it.
 - **Pixel shift for OLED screens** (Settings → Appearance): the clock, the cards and the apps move a few pixels once a minute.
+- **Navigation sound**, if you like: a soft click when the selection moves (Settings → Home screen).
 
 ## What you need
 
@@ -69,7 +73,7 @@ I don't recommend it. On my Xiaomi stick Google TV then opened its set-up wizard
 
 In Google Calendar on a computer, open Settings, choose the calendar, and copy **Secret address in iCal format**. Then, in the launcher: Settings → Widgets → Calendars → *Add a link…*.
 
-Typing a long link with the remote is no fun, so you can hand the links over from the computer instead (separate several with commas):
+Typing a long link with the remote is no fun. Paste it on the phone page instead (Settings → Home screen → *Set up from a phone*), or hand the links over from the computer (separate several with commas):
 
 ```bash
 adb shell am start -n tld.my.simpletv/.MainActivity --esa calendars "https://…/basic.ics,https://…/basic.ics"
@@ -79,7 +83,7 @@ The secret address gives read access to that calendar to anyone who has it. It i
 
 ## Wallpapers
 
-The thirteen built-in pictures are in [`app/src/main/assets/wallpapers`](app/src/main/assets/wallpapers): drawn for this launcher and free to use. To add your own, copy them to the launcher's folder on the box. They show up the next time the launcher comes to the front:
+The thirteen built-in pictures are in [`app/src/main/assets/wallpapers`](app/src/main/assets/wallpapers): drawn for this launcher and free to use. To add your own, send them from the phone page, or copy them to the launcher's folder on the box. They show up the next time the launcher comes to the front:
 
 ```bash
 adb push my-picture.jpg /sdcard/Android/data/tld.my.simpletv/files/wallpapers/
@@ -89,7 +93,7 @@ JPG, PNG or WebP. 1920×1080 or larger looks best; bigger pictures are scaled do
 
 ## Privacy
 
-For the weather the launcher sends the coordinates of your city to Open-Meteo, plus whatever you type into the city search. The calendar links are fetched by the box directly. The news is read from Google News (the country's edition) and from the feeds you add; the quote of the day from Wikiquote and Wikidata; the new-version check from GitHub. The pictures on the box are only read once you allow it, and never leave it. Nothing else leaves the box, and there is no tracking of any kind.
+For the weather the launcher sends the coordinates of your city to Open-Meteo, plus whatever you type into the city search. The calendar links are fetched by the box directly. The news is read from Google News (the country's edition) and from the feeds you add; the quote of the day from Wikiquote and Wikidata; the new-version check from GitHub. The pictures on the box are only read once you allow it, and never leave it. The page for the phone is served by the box on your home network, only while its screen is open; it shows your calendar links only in the copy of the settings you save. The icon of a website you add is fetched from that site. Nothing else leaves the box, and there is no tracking of any kind.
 
 ## Working on it
 

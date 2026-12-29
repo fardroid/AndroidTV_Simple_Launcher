@@ -31,7 +31,8 @@ enum class UpdateStatus { LOOKING, LATEST, FOUND, FAILED }
 const val SAVER_STEP_MS = 30_000L
 
 class LauncherState(private val context: Context, private val scope: CoroutineScope) {
-    private val store = Store(context)
+    // the texts first: the settings of a new launcher name a city
+    private val store = Store(context).also { Lang.apply(LangSetting.AUTO, context) }
 
     var config by mutableStateOf(store.loadConfig().also { Lang.apply(it.language, context); tld.my.simpletv.ui.Themes.id = it.theme })
         private set
@@ -72,6 +73,18 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
     var homeReset by mutableStateOf(false)
         private set
     val wall = WallState()
+    /** the dialogs over the screens (ui/Dialogs.kt) */
+    val dialogs = tld.my.simpletv.ui.DialogState()
+    /** what is under the dialogs and the banners, as glass */
+    val under = tld.my.simpletv.ui.Under(scope)
+    /** opening an app and coming back */
+    val passage = tld.my.simpletv.ui.Passage(scope)
+    val sound = NavSound()
+    /** the page a phone opens (Settings → Home screen → Set up from a phone) */
+    val phone = PhonePage(context, this)
+    /** Settings → Widgets → Arrange the widgets was pressed: the home screen opens its edit mode */
+    var arrangeAsked by mutableStateOf(false)
+    private val deck = Deck()
     /** the wallpaper collection: its list and the downloads of the ticked photos (Collection.kt) */
     val collection = CollectionStore(context, scope).also { store ->
         // a photo that came joins the slideshow (it starts again with it, when it had nothing of the ticks to show)
@@ -80,10 +93,6 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
 
     /** the banners at the top of the screen (ui/Notices.kt) */
     val notices = tld.my.simpletv.ui.NoticeState()
-    /** the cards' look as the home screen draws them now: the banners are drawn the same */
-    var cardLook by mutableStateOf(Plates.light())
-    var cardLookBefore by mutableStateOf<PlateLook?>(null)
-    var cardGlass by mutableStateOf<tld.my.simpletv.ui.GlassStyle?>(null)
     /** the screen saver (ui/Saver.kt), and the last key (it counts from there) */
     val saver = tld.my.simpletv.ui.SaverState()
     private var lastInputMs = System.currentTimeMillis()
@@ -108,6 +117,7 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
                 val due = lastInputMs + minutes * 60_000L
                 if (minutes <= 0 || now < due) { delay(if (minutes <= 0) 5_000L else minOf(5_000L, due - now + 1)); continue }
                 saver.start(now)
+                sound.release()
             }
             androidx.compose.runtime.withFrameMillis { saver.frameMs = System.currentTimeMillis() }
         }
@@ -134,6 +144,13 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
     }
 
     init {
+        // just installed: the collection's mountains, one of them from the package at once and the others downloaded in the background.
+        // Kept as settings now, as the next start is not the first. A launcher that was there before keeps its background
+        if (store.firstStart) {
+            Collection.placeFirst(context)
+            config = config.copy(wallpaperPicks = Collection.FIRST, shuffle = true)
+            store.saveConfig(config)
+        }
         // photos of the collection ticked before and not on the box yet (the launcher was closed meanwhile) come now
         collection.want(config.wallpaperPicks)
         // the saved result of the last look, shown until the next one
@@ -150,13 +167,19 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
         store.saveConfig(next)
         if (before.language != next.language) Lang.apply(next.language, context)
         if (before.theme != next.theme) tld.my.simpletv.ui.Themes.id = next.theme
-        if (before.iconScale != next.iconScale || before.tileShape != next.tileShape) reloadApps()
+        if (before.iconScale != next.iconScale || before.tileShape != next.tileShape || before.icons != next.icons || before.links != next.links || (before.iconStyle == IconStyle.ORIGINAL) != (next.iconStyle == IconStyle.ORIGINAL)) reloadApps(force = before.icons != next.icons || before.links != next.links)
+        // switched on: heard at once
+        if (before.navSound != next.navSound) { if (next.navSound) sound.tick() else sound.release() }
         if (before.city != next.city || before.weatherOn != next.weatherOn) scope.launch { refreshWeather(force = true) }
         if (before.calendars != next.calendars || before.calendarOn != next.calendarOn) scope.launch { refreshCalendar(force = true) }
         if (before.newsOn != next.newsOn || before.newsGoogle != next.newsGoogle || before.newsCountry != next.newsCountry || before.newsFeeds != next.newsFeeds || before.language != next.language) scope.launch { refreshNews(force = true) }
         if (!before.updateCheck && next.updateCheck) scope.launch { checkUpdate() }
         if (before.quoteOn != next.quoteOn || before.language != next.language) scope.launch { refreshQuote() }
-        if (before.wallpaperOn != next.wallpaperOn || before.intervalSec != next.intervalSec || before.shuffle != next.shuffle || before.wallpaperPicks != next.wallpaperPicks) { pause(); resume() }
+        if (before.wallpaperOn != next.wallpaperOn || before.intervalSec != next.intervalSec || before.shuffle != next.shuffle || before.wallpaperPicks != next.wallpaperPicks) {
+            // (on the phone's page what is no longer chosen is deleted only as it closes)
+            collection.want(if (next.wallpaperOn) next.wallpaperPicks else emptyList(), prune = false)
+            restartSlideshow()
+        }
         if (before.frost != next.frost) refrost()
     }
 
@@ -173,6 +196,7 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
 
     fun homePressed(whileShown: Boolean) {
         screen = Screen.HOME
+        dialogs.close()
         homeReset = whileShown
         homePresses++
     }
@@ -183,6 +207,8 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
         resumes++
         nowMs = minute(System.currentTimeMillis())
         reloadApps()
+        passage.back()
+        if (config.navSound) sound.prepare()
         work?.cancel()
         // on Compose's main dispatcher: it carries the frame clock the wallpaper's cross-fade runs on
         lastInputMs = System.currentTimeMillis()
@@ -203,6 +229,8 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
     fun pause() {
         // the launcher went to the back (an app, the box's own screen saver): the saver ends at once, under it
         saver.stop()
+        sound.release()
+        phone.stop()
         work?.cancel()
         work = null
     }
@@ -217,21 +245,36 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
         return Triple(h, (h * 16f / 9f).roundToInt(), h)
     }
 
+    /** An app's tile pressed: it opens at once, its tile coming forward meanwhile. */
+    fun open(app: AppEntry) {
+        if (Apps.launch(context, app)) passage.leave(app.pkg)
+        else if (app.url != null) notices.show(tld.my.simpletv.ui.NoticeKind.ERROR, str(R.string.no_browser))
+    }
+
+    private var appsJob: Job? = null
+
     /** Reads the app list again when the tile size changed or `force` (an app was installed, updated or removed). */
     fun reloadApps(force: Boolean = false) {
         val sizes = pictureSizes()
-        val key = sizes.toString()
+        val c = config
+        val logos = c.iconStyle != IconStyle.ORIGINAL
+        val key = sizes.toString() + logos
         if (!force && key == appsFor && apps.isNotEmpty()) return
         appsFor = key
-        scope.launch {
-            val list = withContext(Dispatchers.IO) { Apps.load(context, sizes.first, sizes.second, sizes.third) }
-            apps = list
+        appsJob?.cancel()
+        appsJob = scope.launch {
+            val list = withContext(Dispatchers.IO) { Apps.load(context, sizes.first, sizes.second, sizes.third, c) }
+            apps = if (logos) list.map { Apps.withKnownLogo(it, c) } else list
+            // the logos of the icons, worked out once each: the first time it takes a moment, and the tiles stand empty meanwhile
+            if (logos && apps.any { !it.logoKnown }) apps = withContext(Dispatchers.Default) { list.map { isActive; Apps.withLogo(context, it, c) } }
         }
     }
 
     fun setOrder(packages: List<String>) = update { it.copy(appOrder = packages) }
 
     fun hide(pkg: String) = update { it.copy(hidden = it.hidden + pkg) }
+
+    fun removeLink(key: String) = update { it.copy(links = it.links.filter { l -> l.id != key }, icons = it.icons - key, names = it.names - key, plainIcons = it.plainIcons - key) }
 
     // ---------- clock ----------
 
@@ -272,11 +315,21 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
                 if (System.currentTimeMillis() >= max(lastSlideAt + step, resumedAt + 12_000L)) break
                 delay(500)
             }
-            index = if (config.shuffle) (list.indices - index).random() else (index + 1) % list.size
+            // the screen saver's are always in random order, whatever Shuffle says
+            index = list.indexOf(deck.next(list, wall.current?.id ?: list[index], config.shuffle || saver.on)).coerceAtLeast(0)
             val slide = withContext(Dispatchers.Default) { Wallpapers.load(context, list[index], w, h, config.frost) } ?: continue
             store.wallpaperIndex = index
             lastSlideAt = System.currentTimeMillis()
             wall.show(slide)
+        }
+    }
+
+    /** A picture just added from the phone: the settings with it, and it comes on the screen. */
+    fun showPicture(id: String, change: (Config) -> Config) {
+        update(change)
+        val (w, h) = screenSize()
+        scope.launch(AndroidUiDispatcher.Main) {
+            withContext(Dispatchers.Default) { Wallpapers.load(context, id, w, h, config.frost) }?.let { lastSlideAt = System.currentTimeMillis(); wall.show(it) }
         }
     }
 
@@ -353,12 +406,28 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
     var updateProgress by mutableStateOf<Float?>(null)
         private set
 
-    /** The Update tile: downloads the new version, checks it and hands it to Android's installer (Updater.kt). Without the
-     *  permission to install apps, the page where the user allows it opens first. A release without an APK shows its page. */
+    /** What the update's row in Settings says. */
+    fun updateText(): String = when (updateStatus) {
+        UpdateStatus.LOOKING -> str(R.string.looking_for_a_new_version)
+        UpdateStatus.LATEST -> str(R.string.this_is_the_latest_version)
+        UpdateStatus.FAILED -> str(R.string.could_not_reach_github)
+        else -> update?.let { str(R.string.version_n_is_out, it.version) }.orEmpty()
+    }
+
+    /** What the new version brings, a line each. */
+    fun updateNotes(): List<String> = update?.let { Updates.whatsNew(it.news, BuildConfigInfo.version(context), it.version, Lang.current.code) }.orEmpty()
+
+    /** The Update tile: asks first, with what the new version brings; a release without an APK shows its page. */
     fun updatePressed(showPage: (UpdateInfo) -> Unit) {
         val u = update ?: return
         if (updateProgress != null) return
         if (u.apk.isEmpty()) { showPage(u); return }
+        dialogs.ask(str(R.string.update_question, u.version), str(R.string.update_question_text), str(R.string.update), points = updateNotes(), pointsTitle = str(R.string.what_is_new)) { installUpdate(u) }
+    }
+
+    /** Downloads the new version, checks it and hands it to Android's installer (Updater.kt). Without the
+     *  permission to install apps, the page where the user allows it opens first. */
+    private fun installUpdate(u: UpdateInfo) {
         if (!Updater.canInstall(context)) {
             notices.show(tld.my.simpletv.ui.NoticeKind.INFO, str(R.string.update_allow), str(R.string.update_allow_text))
             Updater.openAllow(context)
@@ -371,10 +440,10 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
             updateProgress = null
             file.onFailure { e ->
                 val why = if (e.message == "the file came damaged") str(R.string.the_file_came_damaged) else e.message.orEmpty()
-                notices.show(tld.my.simpletv.ui.NoticeKind.ERROR, str(R.string.update_download_failed, why))
+                notices.showInstead(str(R.string.update_downloading, u.version), tld.my.simpletv.ui.NoticeKind.ERROR, str(R.string.update_download_failed, why))
             }
             file.onSuccess { apk ->
-                notices.show(tld.my.simpletv.ui.NoticeKind.INFO, str(R.string.update_installing))
+                notices.showInstead(str(R.string.update_downloading, u.version), tld.my.simpletv.ui.NoticeKind.INFO, str(R.string.update_installing))
                 Updater.onFailed = { why -> scope.launch(AndroidUiDispatcher.Main) { notices.show(tld.my.simpletv.ui.NoticeKind.ERROR, str(R.string.update_install_failed, why)) } }
                 withContext(Dispatchers.IO) { runCatching { Updater.install(context, apk) } }.onFailure { e ->
                     android.util.Log.w("SimpleTVUpdate", "could not install", e)

@@ -78,6 +78,8 @@ Thirteen pictures are built in. The person's own (JPG, PNG or WebP, 1920×1080 o
 adb -s BOX:5555 push <pictures> /sdcard/Android/data/tld.my.simpletv/files/wallpapers/
 ```
 
+Or without the computer: Settings → Home screen → *Set up from a phone*, and *Add photos* on the page the phone opens.
+
 Undo: `adb -s BOX:5555 shell rm /sdcard/Android/data/tld.my.simpletv/files/wallpapers/<picture>`.
 
 ## 8. Finish
