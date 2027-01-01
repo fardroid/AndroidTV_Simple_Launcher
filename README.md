@@ -6,7 +6,7 @@ A quieter home screen for Android TV and Google TV boxes. You get a clock, the w
 
 This is the Android TV version of [Simple LG launcher](https://github.com/fardroid/Simple-LG-launcher), which I wrote for my LG TV. It looks and works the same, but it is a native Android app in Kotlin and Jetpack Compose, not a web page in a wrapper. It needs no root. It asks for the internet, and for the permission to install apps, which it uses only to update itself when you press its Update tile.
 
-> **The easy way to install it:** give the link to this repository to Claude Code or Codex and ask it to set the launcher up on your box. [AGENTS.md](AGENTS.md) walks the agent through every step: building, installing, making it the home screen and adding your calendars. It checks with you before it changes anything on the box. You only need the box's IP address and network debugging switched on.
+> **The easy way to install it:** give the link to this repository to Claude Code or Codex and ask it to set the launcher up on your box. [AGENTS.md](AGENTS.md) walks the agent through every step: installing, making it the home screen and adding your calendars. It checks with you before it changes anything on the box. You only need the box's IP address and network debugging switched on.
 
 ![Home screen: clock, weather with the hourly curve, today's calendar and the app row](docs/screenshots/home.jpg)
 
@@ -38,22 +38,32 @@ This is the Android TV version of [Simple LG launcher](https://github.com/fardro
 ## What you need
 
 - An Android TV or Google TV box with Android 9 or newer.
-- A computer on the same network with `adb` ([Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)), and JDK 17 or newer to build the app.
+- A computer on the same network with `adb` ([Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)).
 - Network debugging switched on on the box: Settings → System → About → press *Android TV OS build* seven times, then Settings → System → Developer options → *USB debugging* (on most boxes this also covers debugging over the network). The menu names differ a little between boxes.
 
 I use it on a Xiaomi Mi TV Stick 4K (Android 11, with the Google TV home screen). It is also tried on the Android TV emulator.
 
 ## Installing it yourself
 
+Download `SimpleTVLauncher-<version>.apk` from [Releases](https://github.com/fardroid/AndroidTV_Simple_Launcher/releases), open a terminal in that folder and run:
+
+```bash
+adb connect <box-ip>:5555                   # the box asks once whether to allow this computer
+adb install -r SimpleTVLauncher-<version>.apk
+```
+
+The launcher then shows up among the apps as *Simple TV launcher*. From then on it updates itself: when there is a newer version, an *Update* tile appears in the row. Your settings stay.
+
+**Building it yourself** takes JDK 17 or newer and the Android SDK:
+
 ```bash
 git clone https://github.com/fardroid/AndroidTV_Simple_Launcher.git
 cd AndroidTV_Simple_Launcher
 ./gradlew assembleDebug                     # makes app/build/outputs/apk/debug/app-debug.apk
-adb connect <box-ip>:5555                   # the box asks once whether to allow this computer
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The launcher then shows up among the apps as *Simple TV launcher*. Updating is the same `install -r`, and your settings stay.
+Your own build is signed with your computer's key, and Android does not install an app over one signed with another key. So the *Update* tile does not work with it: build the new version and install it the same way. To change between your build and the released one, uninstall the launcher first; its settings go with it, so save a copy from the phone page before that.
 
 ## Making it the home screen
 
@@ -98,7 +108,6 @@ For the weather the launcher sends the coordinates of your city to Open-Meteo, p
 ## Working on it
 
 ```bash
-./gradlew assembleDebug
 ./gradlew testDebugUnitTest
 ```
 
